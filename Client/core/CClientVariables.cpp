@@ -416,6 +416,13 @@ void CClientVariables::LoadDefaults()
         Set("river_idioma", _S("1"));
     }
 
+    // River Battle: janelas, console e caixas de dialogo com a aparencia do River (uma vez; o jogador pode trocar)
+    if (!Exists("river_aparencia"))
+    {
+        Set("current_skin", _S("River"));
+        Set("river_aparencia", _S("1"));
+    }
+
     // Set default resolution to native resolution
     if (!Exists("display_resolution"))
     {
