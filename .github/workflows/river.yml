@@ -88,7 +88,8 @@ jobs:
 
   # So publica a Release quando cliente e servidor compilaram: assim a "latest" sempre tem o cliente.json
   publicar:
-    needs: windows
+    needs: [windows, linux]
+    if: ${{ always() && needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v6
