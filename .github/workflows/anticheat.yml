@@ -7,6 +7,9 @@ on:
       - '.github/workflows/anticheat.yml'
   workflow_dispatch:
 
+env:
+  RIVER_PUBLICAR: ${{ secrets.RIVER_PUBLICAR }}
+
 jobs:
   build:
     runs-on: windows-2022
@@ -19,9 +22,40 @@ jobs:
         run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
       - name: Compilar Release
         run: cmake --build build --config Release
+
+      # Monta a pasta de saida com o executavel e o manifesto (o launcher le o manifesto pra baixar e conferir).
+      - name: Preparar saida e manifesto
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force saida | Out-Null
+          Copy-Item build/Release/RiverAC.exe saida/RiverAC.exe
+          $bytes = [IO.File]::ReadAllBytes("saida/RiverAC.exe")
+          $sha = (Get-FileHash saida/RiverAC.exe -Algorithm SHA256).Hash.ToLower()
+          @{
+            versao  = "1.0.0"
+            url     = "https://github.com/riverbattle/mtasa-blue/releases/download/anticheat/RiverAC.exe"
+            sha256  = $sha
+            tamanho = $bytes.Length
+          } | ConvertTo-Json | Set-Content saida/ac.json -Encoding utf8NoBOM
+          Get-Content saida/ac.json
+
+      # Publica o anticheat na release fixa "anticheat". So roda se o segredo RIVER_PUBLICAR existir.
+      - name: Publicar para os jogadores
+        if: env.RIVER_PUBLICAR != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.RIVER_PUBLICAR }}
+        run: |
+          gh release view anticheat -R riverbattle/mtasa-blue *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create anticheat -R riverbattle/mtasa-blue --title "River AntiCheat" --notes "Anticheat do River, baixado pelo launcher" --latest=false --target river
+          }
+          gh release upload anticheat saida/RiverAC.exe saida/ac.json -R riverbattle/mtasa-blue --clobber
+
       - uses: actions/upload-artifact@v4
         with:
           name: RiverAC
           path: |
-            RiverAntiCheat/build/Release/RiverAC.exe
+            RiverAntiCheat/saida/RiverAC.exe
+            RiverAntiCheat/saida/ac.json
             RiverAntiCheat/Config/anticheat.example.json
