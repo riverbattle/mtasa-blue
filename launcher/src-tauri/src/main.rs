@@ -575,6 +575,14 @@ async fn pulso(estado: tauri::State<'_, Estado>) -> Result<Value, String> {
 }
 
 #[tauri::command]
+async fn conferir_senha(estado: tauri::State<'_, Estado>, senha: String) -> Result<bool, String> {
+    let Some(token) = estado.ler().token else { return Err("Entre com o Discord primeiro".into()); };
+    let (status, valor) = pedir(&estado, true, "/api/launcher/senha", json!({ "token": token, "senha": senha })).await?;
+    if status != 200 { return Err(erro_de(&valor, "Não consegui conferir a senha")); }
+    Ok(valor.get("ok").and_then(|v| v.as_bool()).unwrap_or(false))
+}
+
+#[tauri::command]
 async fn manutencao(estado: tauri::State<'_, Estado>, ligar: bool) -> Result<Value, String> {
     let Some(token) = estado.ler().token else { return Err("Entre com o Discord primeiro".into()); };
     let (status, valor) = pedir(&estado, true, "/api/launcher/manutencao", json!({ "token": token, "ligar": ligar })).await?;
@@ -842,6 +850,7 @@ fn main() {
             conferir_entrada,
             pulso,
             erro_do_jogo,
+            conferir_senha,
             manutencao,
             sair_conta,
             jogar,

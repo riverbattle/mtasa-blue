@@ -36,6 +36,17 @@ function acao() {
   return { texto: 'Jogar', fazer: jogar };
 }
 
+function confirmar(texto) {
+  return new Promise(resolve => {
+    const m = el('confirmar');
+    el('confirmar-txt').textContent = texto;
+    m.hidden = false;
+    const fim = v => { m.hidden = true; el('confirmar-sim').onclick = null; el('confirmar-nao').onclick = null; resolve(v); };
+    el('confirmar-sim').onclick = () => fim(true);
+    el('confirmar-nao').onclick = () => fim(false);
+  });
+}
+
 function aviso(texto, erro) {
   const a = el('aviso');
   a.hidden = !texto;
@@ -207,6 +218,11 @@ async function jogar() {
   try {
     await pulso();
     if (estado.alerta) return;
+    if (estado.requerSenha) {
+      if (!estado.senhaSrv) { aviso('Digite a senha do servidor', true); estado.abrindo = false; pintar(); return; }
+      const ok = await chamar('conferir_senha', { senha: estado.senhaSrv }).catch(() => false);
+      if (!ok) { aviso('Senha incorreta', true); estado.abrindo = false; pintar(); return; }
+    }
     await chamar('jogar', { endereco: estado.site && estado.site.endereco, senha: estado.requerSenha ? estado.senhaSrv : null });
   } catch (e) {
     aviso(String(e), true);
@@ -233,7 +249,7 @@ el('btn-site').onclick = () => chamar('abrir', { caminho: '/' });
 el('senha-srv').oninput = e => { estado.senhaSrv = e.target.value; };
 el('btn-manut').onclick = async () => {
   const ligar = !estado.manutencao;
-  if (ligar && !confirm('Pôr o servidor em manutenção? Só a administração vai conseguir entrar.')) return;
+  if (ligar && !(await confirmar('Pôr o servidor em manutenção? Só a administração vai conseguir entrar.'))) return;
   try {
     const r = await chamar('manutencao', { ligar });
     estado.manutencao = !!(r && r.manutencao);

@@ -177,3 +177,11 @@ body { grid-template-rows: 1fr; position: relative; }
 .la-senha input::placeholder { color: #8a828c; }
 /* Botão de manutenção quando está ligada */
 #btn-manut.on { color: #ff4d6d; }
+
+/* Aviso de confirmação com a cara do launcher (substitui o confirm do navegador) */
+.modal { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: grid; place-items: center; z-index: 60; }
+.modal[hidden] { display: none; }
+.mcx { width: min(420px, 90vw); background: #15121a; border: 1px solid rgba(255,255,255,.1); border-radius: 14px; padding: 26px; box-shadow: 0 20px 60px -10px rgba(0,0,0,.7); }
+.mcx p { margin: 0 0 20px; color: #f3eff2; font-size: 15px; line-height: 1.5; }
+.macts { display: flex; gap: 10px; justify-content: flex-end; }
+.btn.ghost { background: transparent; border: 1px solid rgba(255,255,255,.18); color: #cfc8d0; }
