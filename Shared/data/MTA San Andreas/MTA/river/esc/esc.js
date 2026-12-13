@@ -42,7 +42,22 @@ function pintarEstado() {
   q('#carga-texto').textContent = baixando ? 'Baixando arquivos' + (e.carga ? '  ' + e.carga : '') : '';
   q('#carga-pct').textContent = baixando ? Math.round(e.progresso / 10) + '%' : '';
 }
-window.riverEstado = novo => { estado = Object.assign({}, estado, novo); pintarEstado(); };
+// foto do jogador: a do Discord, guardada no site pela conta com o mesmo apelido
+let fotoDe = '';
+function carregarFoto() {
+  const nome = estado.apelido;
+  if (!nome || nome === fotoDe) return;
+  fotoDe = nome;
+  const img = q('#foto');
+  img.src = 'img/r.png'; img.classList.remove('foto');
+  fetch(SITE + '/api/launcher/foto?nome=' + encodeURIComponent(nome)).then(r => r.ok ? r.json() : null).then(d => {
+    if (!d || !d.avatar || !/^https:\/\/cdn\.discordapp\.com\//.test(d.avatar) || fotoDe !== nome) { registrar('foto: sem foto no site para o apelido ' + nome); return; }
+    const teste = new Image();
+    teste.onload = () => { if (fotoDe === nome) { img.src = d.avatar; img.classList.add('foto'); } };
+    teste.src = d.avatar;
+  }).catch(e => registrar('foto: nao consegui falar com o site (' + e.message + ')'));
+}
+window.riverEstado = novo => { estado = Object.assign({}, estado, novo); pintarEstado(); if (document.body.dataset.modo === 'pausa' || document.body.dataset.modo === 'menu') carregarFoto(); };
 window.riverModo = modo => {
   const antes = document.body.dataset.modo;
   document.body.dataset.modo = modo;
@@ -166,7 +181,7 @@ if (!noJogo) document.addEventListener('keydown', e => { if (pegando) { pegando 
 // equipe
 let equipe = [
   { grupo: 'Founders', destaque: true, pessoas: [{ nome: 'Barros', cargo: 'Founder & Developer' }, { nome: 'Zeus', cargo: 'Founder' }, { nome: 'Yo', cargo: 'Founder' }, { nome: '/fn', cargo: 'Founder' }] },
-  { grupo: 'River Squad', pessoas: [{ nome: 'Toz', cargo: 'River Squad' }, { nome: 'Molina', cargo: 'River Squad' }, { nome: '4funk1ing', cargo: 'River Squad' }, { nome: 'Barboza', cargo: 'River Squad' }] },
+  { grupo: 'River Squad', pessoas: [{ nome: 'Toz', cargo: 'River Squad' }, { nome: 'Molina', cargo: 'River Squad' }, { nome: '4funk1ng', cargo: 'River Squad' }, { nome: 'Barboza', cargo: 'River Squad' }] },
   { grupo: 'Support', pessoas: [{ nome: 'Alves', cargo: 'Support' }, { nome: 'Gbx', cargo: 'Support' }, { nome: 'Marxzz', cargo: 'Support' }] },
 ];
 function pintarEquipe() {

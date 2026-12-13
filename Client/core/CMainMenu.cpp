@@ -64,6 +64,9 @@ static const int       BODGE_FACTOR_4 = 5;
 static const CVector2D BODGE_FACTOR_5(0, -50);
 static const CVector2D BODGE_FACTOR_6(0, 100);
 
+// River Battle: os elementos do menu antigo estao escondidos porque a tela propria esta no lugar
+static bool g_bRiverMenuOculto = false;
+
 CMainMenu::CMainMenu(CGUI* pManager)
 {
     m_pNewsBrowser = new CNewsBrowser();
@@ -495,7 +498,6 @@ void CMainMenu::Update()
     // abertura enquanto conecta, menu quando esta fora do servidor, carregamento durante o download e pausa no ESC.
     // Se a pagina nao estiver disponivel, as telas antigas continuam aparecendo.
     {
-        static bool          bRiverOcultou = false;
         static bool          bRiverConectado = false;
         static unsigned long ulRiverEntrou = 0;
         CRiverEsc&           riverEsc = CRiverEsc::Instancia();
@@ -528,11 +530,11 @@ void CMainMenu::Update()
             m_pBackground->SetVisible(false);
             m_pFiller->SetVisible(false);
             m_pFiller2->SetVisible(false);
-            bRiverOcultou = true;
+            g_bRiverMenuOculto = true;
         }
-        else if (bRiverOcultou)
+        else if (g_bRiverMenuOculto)
         {
-            bRiverOcultou = false;
+            g_bRiverMenuOculto = false;
             if (bMenuAberto)
             {
                 m_pCanvas->SetVisible(true);
@@ -851,10 +853,14 @@ void CMainMenu::SetVisible(bool bVisible, bool bOverlay, bool bFrameDelay)
     {
         m_bFrameDelay = bFrameDelay;
         SetMenuUnhovered();
-        m_pFiller->SetVisible(true);
-        m_pFiller2->SetVisible(true);
-        m_pCanvas->SetVisible(true);
-        m_pBackground->SetVisible(true);
+
+        // River Battle: com a tela propria disponivel, o menu antigo nem chega a aparecer (ele piscava ao apertar ESC)
+        const bool bRiverTela = CRiverEsc::Instancia().Disponivel();
+        g_bRiverMenuOculto = bRiverTela;
+        m_pFiller->SetVisible(!bRiverTela);
+        m_pFiller2->SetVisible(!bRiverTela);
+        m_pCanvas->SetVisible(!bRiverTela);
+        m_pBackground->SetVisible(!bRiverTela);
     }
 
     m_bHideGame = !bOverlay;
