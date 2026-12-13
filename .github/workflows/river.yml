@@ -11,6 +11,11 @@ on:
 permissions:
   contents: write
 
+# Um envio novo cancela a compilacao anterior: assim a Release mais recente e sempre a do ultimo envio
+concurrency:
+  group: river-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows:
     strategy:
