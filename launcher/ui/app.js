@@ -373,8 +373,6 @@ el('inst-ok').onclick = async () => {
   if (await chamar('launcher_atualizar').catch(() => false)) return;
   await buscarSite();
   tirarCarregamento();
-  // Deixa o anticheat baixado/atualizado em segundo plano, pronto pra abrir com o jogo.
-  chamar('anticheat_preparar').catch(() => {});
   await pulso();
   setInterval(pulso, 30000);
   setInterval(buscarSite, 120000);
@@ -384,19 +382,6 @@ el('inst-ok').onclick = async () => {
   setInterval(async () => {
     if (!estado.jogando) return;
     const aberto = await chamar('jogo_esta_aberto').catch(() => true);
-    if (!aberto) {
-      // Jogo fechou normalmente: fecha o anticheat junto e volta a tela.
-      chamar('anticheat_parar').catch(() => {});
-      estado.jogando = false; estado.abrindo = false; pintar();
-      return;
-    }
-    // Jogo aberto: o anticheat tem que estar de pe. Se caiu, derruba o jogo (cair do anticheat = cair do servidor).
-    const acVivo = await chamar('anticheat_vivo').catch(() => true);
-    if (!acVivo) {
-      await chamar('fechar_jogo').catch(() => {});
-      estado.jogando = false; estado.abrindo = false;
-      aviso('O anticheat foi fechado. Você caiu do servidor', true);
-      pintar();
-    }
+    if (!aberto) { estado.jogando = false; estado.abrindo = false; pintar(); }
   }, 2000);
 })();
