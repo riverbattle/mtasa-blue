@@ -60,6 +60,7 @@ por httpport "$http"
 por ase 0
 por donotbroadcastlan 0
 por disableac "5,6,21"
+por password ""
 
 chown -R "$usuario:$usuario" "$pasta"
 

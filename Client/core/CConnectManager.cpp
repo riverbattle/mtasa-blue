@@ -10,6 +10,7 @@
  *****************************************************************************/
 
 #include "StdInc.h"
+#include "CRiverEsc.h"
 #include "net/Packets.h"
 using namespace std;
 
@@ -314,7 +315,11 @@ void CConnectManager::DoPulse()
                         strErrorCode = _E("CC29");
                         break;
                     case RID_INVALID_PASSWORD:
-                        CServerInfo::GetSingletonPtr()->Show(eWindowTypes::SERVER_INFO_PASSWORD, m_strHost.c_str(), m_usPort, m_strPassword.c_str());
+                        // River Battle: sem a caixa de senha do MTA.
+                        if (CRiverEsc::Instancia().Disponivel())
+                            strError = _("Disconnected: incorrect password");
+                        else
+                            CServerInfo::GetSingletonPtr()->Show(eWindowTypes::SERVER_INFO_PASSWORD, m_strHost.c_str(), m_usPort, m_strPassword.c_str());
                         break;
                     default:
                         strError = _("Disconnected: connection was refused");
@@ -323,6 +328,17 @@ void CConnectManager::DoPulse()
                 }
 
                 // Display an error, reset the error status and exit
+
+                // River Battle: o jogo nao tem menu proprio. Se a conexao falhar, grava o motivo num
+                // arquivo que o launcher le e fecha o jogo, em vez de deixar o jogador parado numa tela.
+                if (CRiverEsc::Instancia().Disponivel() && strError.length() > 0)
+                {
+                    FileSave(PathJoin(CCore::GetSingleton().GetLaunchPath(), "river-erro.txt"), strError);
+                    CCore::GetSingleton().GetNetwork()->SetConnectionError(0);
+                    Abort();
+                    CCore::GetSingleton().Quit();
+                    return;
+                }
 
                 // Only display the error if we set one
                 if (strError.length() > 0)

@@ -237,6 +237,7 @@ public:
     uint GetMaxStreamingMemory();
 
     SString GetConnectCommandFromURI(const char* szURI);
+    SString RiverSenhaServidor();
     void    GetConnectParametersFromURI(const char* szURI, std::string& strHost, unsigned short& usPort, std::string& strNick, std::string& strPassword);
     std::map<std::string, std::string>& GetCommandLineOptions() { return m_CommandLineOptions; }
     const char*                         GetCommandLineOption(const char* szOption);

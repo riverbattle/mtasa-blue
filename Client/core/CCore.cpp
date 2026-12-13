@@ -1750,11 +1750,27 @@ const char* CCore::GetCommandLineOption(const char* szOption)
         return NULL;
 }
 
+// River Battle: o launcher grava a senha do servidor na segunda linha do river.token.
+// So o jogo le esse arquivo, entao a senha nunca passa pela linha de comando nem pelo codigo publico.
+SString CCore::RiverSenhaServidor()
+{
+    SString strToken;
+    if (!FileLoad(PathJoin(GetLaunchPath(), "river.token"), strToken))
+        return "";
+    std::vector<SString> linhas;
+    strToken.Split("\n", linhas);
+    if (linhas.size() < 2)
+        return "";
+    return linhas[1].Replace("\r", "").TrimEnd(" ");
+}
+
 SString CCore::GetConnectCommandFromURI(const char* szURI)
 {
     unsigned short usPort;
     std::string    strHost, strNick, strPassword;
     GetConnectParametersFromURI(szURI, strHost, usPort, strNick, strPassword);
+    if (strPassword.empty())
+        strPassword = RiverSenhaServidor();
 
     // Generate a string with the arguments to send to the mod IF we got a host
     SString strDest;
