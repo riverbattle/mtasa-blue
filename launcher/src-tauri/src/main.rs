@@ -20,6 +20,11 @@ const EXE_CLIENTE: &str = "River Battle.exe";
 const EXE_CLIENTE_ANTIGO: &str = "Multi Theft Auto.exe";
 const ARQUIVO_TOKEN: &str = "river.token";
 const EXE_LAUNCHER: &str = "River Launcher.exe";
+// Anticheat: vem junto do launcher (o jogador baixa só o launcher). O launcher baixa o RiverAC.exe
+// desta release, confere o hash, abre junto do jogo e vigia. Se o anticheat cair, o jogo cai.
+const MANIFESTO_AC: &str = "https://github.com/riverbattle/mtasa-blue/releases/download/anticheat/ac.json";
+const EXE_AC: &str = "RiverAC.exe";
+const CONFIG_AC: &str = "ac.json";
 // Versão do MTA em que o cliente do River se baseia: é o nome da chave dele no registro do Windows.
 const VERSAO_MTA: &str = "1.7";
 const CHAVE_MTA: &str = "SOFTWARE\\Multi Theft Auto: San Andreas All";
@@ -62,6 +67,8 @@ struct Estado {
     manifesto: Mutex<Option<String>>,
     baixando: AtomicBool,
     presenca: Mutex<std::sync::mpsc::Sender<(String, String)>>,
+    // Processo do anticheat aberto junto do jogo. Guardado pra vigiar e fechar quando o jogo fecha.
+    anticheat: Mutex<Option<std::process::Child>>,
 }
 
 impl Estado {
@@ -356,6 +363,12 @@ fn jogo_aberto() -> bool {
     jogo_river_aberto()
 }
 
+// Comando pro front-end perguntar, de forma leve, se o jogo ainda esta aberto (le o mutex do cliente).
+#[tauri::command]
+fn jogo_esta_aberto() -> bool {
+    jogo_river_aberto()
+}
+
 async fn buscar_manifesto(estado: &Estado) -> Result<Manifesto, String> {
     let url = estado.manifesto.lock().unwrap().clone().ok_or_else(|| "O jogo ainda não foi liberado para download".to_string())?;
     let resp = estado.http.get(url).send().await.map_err(|_| "Sem conexão para conferir o jogo".to_string())?;
@@ -601,6 +614,117 @@ async fn sair_conta(estado: tauri::State<'_, Estado>) -> Result<(), String> {
 }
 
 #[tauri::command]
+// Baixa/atualiza o RiverAC.exe na pasta do launcher. O jogador baixa so o launcher; o anticheat
+// vem por aqui, automatico. Best-effort: se a rede falhar, o jogo ainda abre (o anticheat e
+// cobranca extra, nao pode impedir alguem de jogar por um problema de download).
+#[tauri::command]
+async fn anticheat_preparar(estado: tauri::State<'_, Estado>) -> Result<bool, String> {
+    let pasta = estado.pasta_launcher();
+    let destino = pasta.join(EXE_AC);
+
+    let Ok(resp) = estado.http.get(MANIFESTO_AC).send().await else { return Ok(false) };
+    if !resp.status().is_success() {
+        return Ok(false);
+    }
+    let Ok(m) = resp.json::<Manifesto>().await else { return Ok(false) };
+    let confiavel = ORIGENS_CLIENTE.iter().any(|o| m.url.starts_with(o)) && m.sha256.len() == 64 && m.tamanho > 0 && m.tamanho < 60_000_000;
+    if !confiavel {
+        return Ok(false);
+    }
+    // Ja tenho o certo em disco? Confere o hash antes de baixar de novo.
+    if destino.is_file() {
+        if let Ok(bytes) = std::fs::read(&destino) {
+            let atual: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+            if atual == m.sha256.to_lowercase() {
+                return Ok(true);
+            }
+        }
+    }
+    let Ok(resp) = estado.http_download.get(&m.url).send().await else { return Ok(false) };
+    if !resp.status().is_success() {
+        return Ok(false);
+    }
+    let Ok(dados) = resp.bytes().await else { return Ok(false) };
+    let conferido: String = Sha256::digest(&dados).iter().map(|b| format!("{b:02x}")).collect();
+    if dados.len() as u64 != m.tamanho || conferido != m.sha256.to_lowercase() {
+        return Ok(false);
+    }
+    let _ = std::fs::create_dir_all(&pasta);
+    if std::fs::write(&destino, &dados).is_err() {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+// Abre o anticheat junto do jogo, dizendo a ele pra onde reportar (o site) e com qual token (a
+// sessao do jogador). Guarda o processo pra vigiar. Sem o RiverAC.exe, segue sem ele.
+fn abrir_anticheat(estado: &Estado) {
+    let pasta = estado.pasta_launcher();
+    let exe = pasta.join(EXE_AC);
+    if !exe.is_file() {
+        return;
+    }
+    let token = estado.ler().token.unwrap_or_default();
+    let token = token.replace('\\', "").replace('"', "");
+    // Config que o RiverAC le ao abrir.
+    let cfg = format!("{{\n  \"site_url\": \"{SITE}\",\n  \"token\": \"{token}\",\n  \"log_file\": \"RiverAC.log\"\n}}\n");
+    let _ = std::fs::write(pasta.join(CONFIG_AC), cfg);
+    // Fecha um anticheat que tenha sobrado de uma sessao anterior.
+    if let Some(mut velho) = estado.anticheat.lock().unwrap().take() {
+        let _ = velho.kill();
+    }
+    if let Ok(filho) = std::process::Command::new(&exe).arg("--config").arg(pasta.join(CONFIG_AC)).current_dir(&pasta).spawn() {
+        *estado.anticheat.lock().unwrap() = Some(filho);
+    }
+}
+
+// Mata o jogo a forca (pelos dois nomes possiveis do executavel).
+#[cfg(windows)]
+fn matar_jogo() {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    for nome in [EXE_CLIENTE, EXE_CLIENTE_ANTIGO] {
+        let _ = std::process::Command::new("taskkill").args(["/F", "/IM", nome]).creation_flags(CREATE_NO_WINDOW).output();
+    }
+}
+#[cfg(not(windows))]
+fn matar_jogo() {}
+
+// true = anticheat de pe, ou nao ha anticheat em uso nesta sessao. false = estava aberto e caiu.
+#[tauri::command]
+fn anticheat_vivo(estado: tauri::State<'_, Estado>) -> bool {
+    let mut guard = estado.anticheat.lock().unwrap();
+    match guard.as_mut() {
+        None => true,
+        Some(filho) => match filho.try_wait() {
+            Ok(Some(_)) => {
+                *guard = None;
+                false
+            }
+            Ok(None) => true,
+            Err(_) => true,
+        },
+    }
+}
+
+// Fechar o anticheat = cair do servidor: fecha o jogo a forca e esquece o anticheat.
+#[tauri::command]
+fn fechar_jogo(estado: tauri::State<'_, Estado>) {
+    if let Some(mut filho) = estado.anticheat.lock().unwrap().take() {
+        let _ = filho.kill();
+    }
+    matar_jogo();
+}
+
+// Para o anticheat sem mexer no jogo (usado quando o jogo fecha normalmente).
+#[tauri::command]
+fn anticheat_parar(estado: tauri::State<'_, Estado>) {
+    if let Some(mut filho) = estado.anticheat.lock().unwrap().take() {
+        let _ = filho.kill();
+    }
+}
+
+#[tauri::command]
 fn jogar(estado: tauri::State<'_, Estado>, endereco: Option<String>, senha: Option<String>) -> Result<(), String> {
     let teste = estado.ler().endereco.filter(|e| endereco_valido(e));
     let endereco = teste
@@ -628,6 +752,8 @@ fn jogar(estado: tauri::State<'_, Estado>, endereco: Option<String>, senha: Opti
         .current_dir(&pasta)
         .spawn()
         .map_err(|_| "Não consegui abrir o jogo".to_string())?;
+    // Abre o anticheat junto. Se o RiverAC.exe nao estiver baixado, o jogo abre sem ele.
+    abrir_anticheat(&estado);
     Ok(())
 }
 
@@ -841,6 +967,7 @@ fn main() {
                 manifesto: Mutex::new(None),
                 baixando: AtomicBool::new(false),
                 presenca: Mutex::new(iniciar_presenca()),
+                anticheat: Mutex::new(None),
             });
             Ok(())
         })
@@ -860,6 +987,11 @@ fn main() {
             config_jogo_ler,
             config_jogo_gravar,
             launcher_atualizar,
+            jogo_esta_aberto,
+            anticheat_preparar,
+            anticheat_vivo,
+            anticheat_parar,
+            fechar_jogo,
             presenca,
             instalar,
             abrir_pasta,
