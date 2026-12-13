@@ -14,6 +14,7 @@
 #include "CNewsBrowser.h"
 #include "CLanguageSelector.h"
 #include "CDiscordRichPresence.h"
+#include "CConnectManager.h"
 
 #define NATIVE_RES_X 1280.0f
 #define NATIVE_RES_Y 1024.0f
@@ -33,9 +34,9 @@
 #define CORE_MTA_FADER_CREDITS   0.01f
 
 #define CORE_MTA_HOVER_SCALE  1.0f
-#define CORE_MTA_NORMAL_SCALE 0.6f
+#define CORE_MTA_NORMAL_SCALE 0.8f
 #define CORE_MTA_HOVER_ALPHA  1.0f
-#define CORE_MTA_NORMAL_ALPHA 0.6f
+#define CORE_MTA_NORMAL_ALPHA 0.5f
 
 #define CORE_MTA_HIDDEN_ALPHA   0.0f
 #define CORE_MTA_DISABLED_ALPHA 0.4f
@@ -159,7 +160,8 @@ CMainMenu::CMainMenu(CGUI* pManager)
     m_pLogo->LoadFromFile(CORE_MTA_LOGO);
     m_pLogo->SetProperty("InheritsAlpha", "False");
     m_pLogo->SetSize(logoSize, false);
-    m_pLogo->SetPosition(CVector2D(0.5f * m_iMenuSizeX - logoSize.fX / 2, 0.365f * m_iMenuSizeY - logoSize.fY / 2), false);
+    // River Battle: logo alinhado a esquerda, na mesma coluna dos itens, como na tela do launcher
+    m_pLogo->SetPosition(CVector2D(0.168f * m_iMenuSizeX, 0.365f * m_iMenuSizeY - logoSize.fY / 2), false);
     m_pLogo->SetZOrderingEnabled(false);
 
     // Create the image showing the version number
@@ -458,6 +460,29 @@ void CMainMenu::Update()
     {
         m_bFrameDelay = false;
         return;
+    }
+
+    // River Battle: ao abrir o jogo aparecem so a arte e o logo, sem itens de menu, ate a conexao terminar.
+    // Se a conexao falhar (ou nem comecar em 15 segundos) os itens voltam, para o jogador poder sair.
+    if (!m_bIsIngame)
+    {
+        static const unsigned long ulRiverInicio = GetTickCount32();
+        static bool                bRiverViuConexao = false;
+        static bool                bRiverItensOcultos = false;
+
+        CConnectManager* pConnect = CCore::GetSingleton().GetConnectManager();
+        const bool       bConectando = (pConnect && pConnect->IsConnecting()) || g_pCore->IsConnected();
+        if (bConectando)
+            bRiverViuConexao = true;
+
+        const bool bEsconder = bConectando || (!bRiverViuConexao && GetTickCount32() - ulRiverInicio < 15000);
+        if (bEsconder || bRiverItensOcultos)
+        {
+            for (sMenuItem* pItem : m_menuItems)
+                pItem->image->SetVisible(!bEsconder);
+            m_pMenuArea->SetVisible(!bEsconder);
+            bRiverItensOcultos = bEsconder;
+        }
     }
 
     // Get the game interface and the system state

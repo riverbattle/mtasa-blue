@@ -2250,14 +2250,8 @@ bool CClientGame::KeyStrokeHandler(const SString& strKey, bool bState, bool bIsC
             {
                 if (bAllow == false && strKey == "escape")
                 {
-                    if (m_bLastKeyWasEscapeCancelled)
-                    {
-                        // Escape cannot be skipped twice
-                        bAllow = true;
-                        m_bLastKeyWasEscapeCancelled = false;
-                    }
-                    else
-                        m_bLastKeyWasEscapeCancelled = true;
+                    // River Battle: o servidor e sempre o do River, entao os scripts dele podem segurar o ESC sempre
+                    m_bLastKeyWasEscapeCancelled = true;
                 }
                 else
                     m_bLastKeyWasEscapeCancelled = false;

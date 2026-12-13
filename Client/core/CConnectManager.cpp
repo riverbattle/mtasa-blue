@@ -153,7 +153,7 @@ bool CConnectManager::Connect(const char* szHost, unsigned short usPort, const c
     SString strBuffer(_("Connecting to %s:%u ..."), m_strHost.c_str(), m_usPort);
     if (m_bReconnect)
         strBuffer = SString(_("Reconnecting to %s:%u ..."), m_strHost.c_str(), m_usPort);
-    CCore::GetSingleton().ShowMessageBox(_("CONNECTING"), strBuffer, MB_BUTTON_CANCEL | MB_ICON_INFO, m_pOnCancelClick);
+    // River Battle: sem a caixa de "Conectando"; a tela de abertura mostra so a arte e o logo
     WriteDebugEvent(SString("Connecting to %s:%u ...", m_strHost.c_str(), m_usPort));
 
     return true;

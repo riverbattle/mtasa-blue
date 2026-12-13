@@ -22,6 +22,7 @@ public:
     ~CConnectManager();
 
     bool Connect(const char* szHost, unsigned short usPort, const char* szNick, const char* szPassword, bool bNotifyServerBrowser = false);
+    bool IsConnecting() const { return m_bIsConnecting; }  // River Battle
     bool Reconnect(const char* szHost, unsigned short usPort, const char* szPassword, bool bSave = true);
 
     bool Abort();
