@@ -613,7 +613,6 @@ async fn sair_conta(estado: tauri::State<'_, Estado>) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
 // Baixa/atualiza o RiverAC.exe na pasta do launcher. O jogador baixa so o launcher; o anticheat
 // vem por aqui, automatico. Best-effort: se a rede falhar, o jogo ainda abre (o anticheat e
 // cobranca extra, nao pode impedir alguem de jogar por um problema de download).
