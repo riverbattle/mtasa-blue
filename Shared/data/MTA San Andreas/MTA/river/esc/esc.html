@@ -111,9 +111,14 @@
 
   <!-- CONTROLES -->
   <section class="pag" data-tela="teclas" hidden>
-    <div class="head"><div class="eyebrow">Controles</div><h2>Teclas do jogo</h2></div>
-    <div id="teclas"></div>
-    <div class="barra"><p id="tec-msg">Clique numa tecla e aperte a nova. ESC cancela e Backspace limpa</p><button class="btn ghost" data-acao="teclas-padrao">Voltar ao padrão</button></div>
+    <div class="head"><div class="eyebrow">Controles</div><h2 id="tec-titulo">A pé</h2></div>
+    <div class="acct">
+      <aside class="anav" id="tec-nav"></aside>
+      <div>
+        <div class="painel tec-painel"><div class="teclas" id="teclas"></div></div>
+        <div class="barra"><p id="tec-msg">Clique numa tecla e aperte a nova. ESC cancela e Backspace limpa</p><button class="btn ghost sm" data-acao="teclas-padrao">Voltar ao padrão</button></div>
+      </div>
+    </div>
   </section>
 
   <!-- EQUIPE -->
@@ -134,11 +139,11 @@
 
   <div class="rodape-legal">River Battle <span id="versao-canto">1.7</span> · <button data-acao="licencas">Licenças</button></div>
 </main>
-<div class="aviso" id="aviso">
-  <div class="aviso-caixa">
-    <div class="eyebrow" id="aviso-titulo"></div>
-    <p id="aviso-texto"></p>
-    <div class="aviso-botoes" id="aviso-botoes"></div>
+<div class="cp-bg" id="aviso">
+  <div class="cp pg-cp">
+    <h2 id="aviso-titulo"></h2>
+    <p class="pg-p" id="aviso-texto"></p>
+    <div class="cp-act" id="aviso-botoes"></div>
   </div>
 </div>
 <div class="console" id="console">

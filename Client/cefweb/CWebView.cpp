@@ -582,7 +582,7 @@ void CWebView::InjectMouseMove(int iPosX, int iPosY)
 
     // Throttle mouse move events to reduce excessive CEF repaints
     // Allow ~60 mouse updates per second (16ms interval)
-    constexpr auto MOUSE_THROTTLE_INTERVAL = std::chrono::milliseconds(16);
+    constexpr auto MOUSE_THROTTLE_INTERVAL = std::chrono::milliseconds(4);  // River Battle: resposta mais rapida do mouse nas telas
     auto           now = std::chrono::steady_clock::now();
 
     // Always update the pending position

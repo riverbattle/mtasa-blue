@@ -520,8 +520,9 @@ void CMainMenu::Update()
         else if (bMenuAberto && !bJanelas)
             szModo = bRiverAbertura ? "abertura" : "menu";
 
+        // Enquanto a pagina carrega, na abertura do jogo, a tela fica preta em vez de mostrar o menu antigo
         const bool bRiver = riverEsc.Definir(szModo);
-        if (bRiver && bMenuAberto)
+        if ((bRiver && bMenuAberto) || (!bNoJogo && bMenuAberto && !bJanelas && riverEsc.Aguardando()))
         {
             m_pCanvas->SetVisible(false);
             m_pBackground->SetVisible(false);

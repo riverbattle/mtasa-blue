@@ -6,6 +6,7 @@ const SITE = 'https://jogueriver.pro';
 const q = (s, raiz = document) => raiz.querySelector(s);
 const qq = (s, raiz = document) => [...raiz.querySelectorAll(s)];
 const enviar = (...args) => { if (noJogo) mta.triggerEvent('river', ...args.map(String)); else console.log('river', ...args); };
+const registrar = texto => { if (noJogo) enviar('log', texto); else console.log(texto); };
 
 const ajustarEscala = () => {
   const z = Math.max(.6, Math.min(1.7, Math.min(window.innerWidth / 1600, window.innerHeight / 900)));
@@ -132,27 +133,32 @@ function linhaTecla(caixa, id, nome, lista, posicoes) {
   }
   linha.append(rotulo, teclasDiv); caixa.append(linha);
 }
-function grupoTeclas(titulo) {
-  const h = document.createElement('div'); h.className = 'teclas-grupo'; h.textContent = titulo;
-  const caixa = document.createElement('div'); caixa.className = 'teclas';
-  q('#teclas').append(h, caixa);
-  return caixa;
-}
-function pintarTeclas() {
-  q('#teclas').innerHTML = '';
-  for (const [titulo, itens] of GRUPOS) {
-    const caixa = grupoTeclas(titulo);
-    for (const [id, nome] of itens) linhaTecla(caixa, id, nome, teclas.controles[id] || [], 2);
-  }
+let grupoAtual = 'A pé';
+function gruposDeTeclas() {
+  const lista = GRUPOS.map(([titulo, itens]) => [titulo, itens.map(([id, nome]) => [id, nome, teclas.controles[id] || [], 2])]);
   const doJogo = teclas.comandos.filter(c => !c.recurso), doServidor = teclas.comandos.filter(c => c.recurso);
-  if (doJogo.length) {
-    const caixa = grupoTeclas('Jogo');
-    for (const c of doJogo) linhaTecla(caixa, c.id, NOMES_COMANDO[c.comando + '|' + c.argumentos] || (c.argumentos.startsWith('teamsay') ? 'Chat do time' : c.comando), c.teclas, 1);
+  if (doJogo.length) lista.push(['Jogo', doJogo.map(c => [c.id, NOMES_COMANDO[c.comando + '|' + c.argumentos] || (c.argumentos.startsWith('teamsay') ? 'Chat do time' : c.comando), c.teclas, 1])]);
+  if (doServidor.length) lista.push(['River Battle', doServidor.map(c => [c.id, (c.comando + ' ' + c.argumentos).trim(), c.teclas, 1])]);
+  return lista;
+}
+const ICONE_TECLAS = '<i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="18" height="12"/><path d="M7 10h1M11 10h1M15 10h1M8 14h8"/></svg></i>';
+function pintarTeclas() {
+  const grupos = gruposDeTeclas();
+  if (!grupos.some(g => g[0] === grupoAtual)) grupoAtual = grupos[0][0];
+  const nav = q('#tec-nav'); nav.innerHTML = '';
+  const bloco = document.createElement('div'); bloco.className = 'agrp';
+  const rotulo = document.createElement('div'); rotulo.className = 'aglab'; rotulo.textContent = 'Teclas';
+  bloco.append(rotulo);
+  for (const [titulo] of grupos) {
+    const b = document.createElement('button'); b.innerHTML = ICONE_TECLAS; b.append(titulo);
+    b.classList.toggle('on', titulo === grupoAtual);
+    b.onclick = () => { grupoAtual = titulo; q('.tec-painel').scrollTop = 0; pintarTeclas(); };
+    bloco.append(b);
   }
-  if (doServidor.length) {
-    const caixa = grupoTeclas('River Battle');
-    for (const c of doServidor) linhaTecla(caixa, c.id, (c.comando + ' ' + c.argumentos).trim(), c.teclas, 1);
-  }
+  nav.append(bloco);
+  q('#tec-titulo').textContent = grupoAtual;
+  const caixa = q('#teclas'); caixa.innerHTML = '';
+  for (const [id, nome, lista, posicoes] of grupos.find(g => g[0] === grupoAtual)[1]) linhaTecla(caixa, id, nome, lista, posicoes);
 }
 window.riverTeclas = novas => { teclas = { controles: novas.controles || {}, comandos: novas.comandos || [] }; pegando = null; pintarTeclas(); q('#tec-msg').textContent = 'Clique numa tecla e aperte a nova. ESC cancela e Backspace limpa'; };
 if (!noJogo) document.addEventListener('keydown', e => { if (pegando) { pegando = null; pintarTeclas(); } });
@@ -179,6 +185,7 @@ function pintarEquipe() {
       if (p.avatar && /^https:\/\/cdn\.discordapp\.com\//.test(p.avatar)) {
         const i = new Image(); i.alt = '';
         i.onload = () => { f.textContent = ''; f.append(i); };
+        i.onerror = () => registrar('equipe: a foto de ' + p.nome + ' nao abriu (' + p.avatar + ')');
         i.src = p.avatar;
       }
       const d = document.createElement('div'); d.className = 'eq-txt';
@@ -192,23 +199,54 @@ function pintarEquipe() {
 let equipeCarregada = false;
 function carregarEquipe() {
   if (equipeCarregada) return;
-  fetch(SITE + '/api/launcher/equipe').then(r => r.ok ? r.json() : null).then(d => {
-    if (!d || !Array.isArray(d.equipe) || !d.equipe.length) return;
+  fetch(SITE + '/api/launcher/equipe').then(async r => {
+    const texto = await r.text();
+    let d = null;
+    try { d = JSON.parse(texto); } catch (e) {}
+    if (!d || !Array.isArray(d.equipe) || !d.equipe.length) {
+      registrar('equipe: o site respondeu ' + r.status + ' sem a lista (rotas do launcher nao instaladas na host)');
+      return;
+    }
     equipe = d.equipe.filter(g => g && Array.isArray(g.pessoas)); equipeCarregada = true; pintarEquipe();
-  }).catch(() => {});
+    const pessoas = equipe.flatMap(g => g.pessoas);
+    registrar('equipe: ' + pessoas.length + ' pessoas, ' + pessoas.filter(p => p.avatar).length + ' com foto. Sem foto: ' + (pessoas.filter(p => !p.avatar).map(p => p.nome).join(', ') || 'ninguem'));
+  }).catch(e => registrar('equipe: nao consegui falar com o site (' + e.message + ')'));
 }
+
+// rolagem suave propria
+const rolagens = new WeakMap();
+function rolar(el, delta) {
+  let r = rolagens.get(el);
+  if (!r) { r = { alvo: el.scrollTop, andando: false }; rolagens.set(el, r); }
+  if (!r.andando) r.alvo = el.scrollTop;
+  r.alvo = Math.max(0, Math.min(el.scrollHeight - el.clientHeight, r.alvo + delta));
+  if (r.andando) return;
+  r.andando = true;
+  const passo = () => {
+    const falta = r.alvo - el.scrollTop;
+    if (Math.abs(falta) < 1) { el.scrollTop = r.alvo; r.andando = false; return; }
+    el.scrollTop += falta * .28;
+    requestAnimationFrame(passo);
+  };
+  requestAnimationFrame(passo);
+}
+document.addEventListener('wheel', e => {
+  const el = e.target.closest('.tec-painel, .console-linhas, .pag');
+  e.preventDefault();
+  if (el && el.scrollHeight > el.clientHeight) rolar(el, Math.sign(e.deltaY) * 110);
+}, { passive: false });
 
 // aviso e pergunta
 window.riverAviso = a => {
   q('#aviso').classList.toggle('aberto', !!a);
   if (!a) return;
-  q('#aviso-titulo').textContent = a.titulo || 'River Battle';
+  q('#aviso-titulo').textContent = String(a.titulo || '').replace(/\s*\[[A-Z0-9]+\]\s*$/, '') || 'River Battle';
   q('#aviso-texto').textContent = a.texto || '';
   const caixa = q('#aviso-botoes'); caixa.innerHTML = '';
   const botoes = a.botoes || [];
-  for (let i = botoes.length - 1; i >= 0; i--) {
+  for (let i = 0; i < botoes.length; i++) {
     const b = document.createElement('button');
-    b.className = 'btn' + (botoes.length > 1 && i !== botoes.length - 1 ? ' ghost' : '');
+    b.className = 'btn' + (botoes.length > 1 && i === 0 ? ' ghost' : '');
     b.textContent = botoes[i];
     b.onclick = () => enviar('aviso', i);
     caixa.append(b);

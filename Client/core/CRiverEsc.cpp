@@ -121,6 +121,7 @@ void CRiverEsc::Preparar()
         return;
     }
 
+    m_ulPreparou = GetTickCount32();
     m_pView->SetWebBrowserEvents(this);
     m_pView->Initialise();
     m_pView->LoadURL(RIVER_ESC_URL, false);
@@ -785,6 +786,8 @@ void CRiverEsc::Executar(const std::vector<std::string>& args)
         const std::string strResto = (uiEspaco == std::string::npos) ? "" : strLinha.substr(uiEspaco + 1);
         CCommands::GetSingleton().Execute(strComando.c_str(), strResto.c_str());
     }
+    else if (strAcao == "log" && args.size() >= 2)
+        ConsoleLinha(SString("[tela] %s", args[1].substr(0, 400).c_str()));
     else if (strAcao == "console-fechar")
         CLocalGUI::GetSingleton().SetConsoleVisible(false);
     else if (strAcao == "aviso" && args.size() >= 2)
@@ -836,6 +839,17 @@ void CRiverEsc::Pulso()
         m_ulUltimoEnvio = ulAgora;
         EnviarEstado();
     }
+}
+
+bool CRiverEsc::Aguardando() const
+{
+    return m_pView && m_pGUI && !m_bPronto && !m_bFalhou && GetTickCount32() - m_ulPreparou < 12000;
+}
+
+// O que a pagina escreve no console dela aparece no console do jogo (F8), para diagnostico
+void CRiverEsc::Events_OnConsoleMessage(const std::string& message, const std::string& source, int line, std::int16_t level)
+{
+    ConsoleLinha(SString("[tela] %s", message.substr(0, 400).c_str()));
 }
 
 void CRiverEsc::Events_OnDocumentReady(const SString& strURL)

@@ -29,6 +29,7 @@ public:
     bool RecebeTeclado() const { return m_bConsole || m_strModo == "pausa" || m_strModo == "menu"; }
     bool Disponivel() const { return m_pView && m_pGUI && m_bPronto && !m_bFalhou; }
     bool PrecisaCursor() const { return m_bConsole || m_pAvisoDono != nullptr; }
+    bool Aguardando() const;  // a pagina foi pedida e ainda esta carregando
 
     // Console (F8)
     void Console(bool bAberto);
@@ -62,7 +63,7 @@ public:
     bool Events_OnResourceFileCheck(const SString& strURL, CBuffer& outFileData) override;
     void Events_OnResourceBlocked(const SString& strURL, const SString& strDomain, unsigned char reason) override {}
     void Events_OnAjaxRequest(CAjaxResourceHandlerInterface* pHandler, const SString& strURL) override {}
-    void Events_OnConsoleMessage(const std::string& message, const std::string& source, int line, std::int16_t level) override {}
+    void Events_OnConsoleMessage(const std::string& message, const std::string& source, int line, std::int16_t level) override;
 
 private:
     CRiverEsc() = default;
@@ -98,7 +99,8 @@ private:
     std::vector<std::pair<std::string, int>> m_resolucoes;
     std::list<std::vector<std::string>>      m_fila;
 
-    bool m_bVisivel = false;
+    unsigned long m_ulPreparou = 0;
+    bool          m_bVisivel = false;
     bool m_bFoco = false;
 
     bool                    m_bConsole = false;
