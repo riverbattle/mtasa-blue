@@ -509,7 +509,10 @@ void CMainMenu::Update()
             ulRiverEntrou = GetTickCount32();
         bRiverConectado = bNoJogo;
 
-        riverEsc.Preparar();
+        // Abertura leve: enquanto o jogo abre e conecta, aparecem so a arte e o logo nativos, sem ligar o navegador.
+        // O navegador so liga depois de entrar no servidor (durante o carregamento) ou quando o menu de fora e preciso.
+        if (bNoJogo || (bMenuAberto && !bRiverAbertura))
+            riverEsc.Preparar();
 
         const char* szModo = "";
         if (bNoJogo)
@@ -520,11 +523,11 @@ void CMainMenu::Update()
                 szModo = "carregando";
         }
         else if (bMenuAberto && !bJanelas)
-            szModo = bRiverAbertura ? "abertura" : "menu";
+            szModo = bRiverAbertura ? (riverEsc.Disponivel() ? "abertura" : "") : "menu";
 
         // Enquanto a pagina carrega, na abertura do jogo, a tela fica preta em vez de mostrar o menu antigo
         const bool bRiver = riverEsc.Definir(szModo);
-        if ((bRiver && bMenuAberto) || (!bNoJogo && bMenuAberto && !bJanelas && riverEsc.Aguardando()))
+        if ((bRiver && bMenuAberto) || (!bNoJogo && bMenuAberto && !bJanelas && !bRiverAbertura && riverEsc.Aguardando()))
         {
             m_pCanvas->SetVisible(false);
             m_pBackground->SetVisible(false);
