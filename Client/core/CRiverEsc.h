@@ -68,6 +68,7 @@ public:
 private:
     CRiverEsc() = default;
     void Atualizar();
+    bool CarregarPacote();
     void EnviarEstado();
     void EnviarConfig();
     void EnviarTeclas();
@@ -102,6 +103,10 @@ private:
     unsigned long m_ulPreparou = 0;
     unsigned long m_ulSaiuDaPausa = 0;  // a tela fica visivel mais um instante para a transicao de fechar
     bool          m_bVisivel = false;
+
+    // Telas: arquivos soltos (modo de desenvolvimento) ou o pacote cifrado telas.riv, aberto na memoria
+    bool                               m_bSoltas = false;
+    std::map<std::string, std::string> m_pacote;
     bool m_bFoco = false;
 
     bool                    m_bConsole = false;

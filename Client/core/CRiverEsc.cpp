@@ -31,6 +31,11 @@ namespace
 {
     const char* const RIVER_ESC_PASTA = "MTA/river/esc";
     const char* const RIVER_ESC_URL = "http://mta/local/esc.html";
+    const char* const RIVER_ESC_PACOTE = "MTA/river/telas.riv";
+    const char* const RIVER_ESC_PREFIXO = "river-tela/";
+
+    const unsigned char RIVER_ESC_CHAVE[] = {0x52, 0xc1, 0x9b, 0x07, 0xe4, 0x5a, 0x3d, 0xf8, 0xa6, 0x10, 0x5e, 0x9c,
+                                             0x2b, 0x77, 0xd3, 0x40, 0x6f, 0x8e, 0x1a, 0x95, 0xc4, 0x02, 0x3b, 0xd7};
 
     const char* const RIVER_CONTROLES[] = {"fire",        "aim_weapon",    "next_weapon",  "previous_weapon",   "forwards",           "backwards",
                                            "left",        "right",         "jump",         "sprint",            "crouch",             "walk",
@@ -97,7 +102,9 @@ void CRiverEsc::Preparar()
         return;
     m_bTentou = true;
 
-    if (!FileExists(CalcMTASAPath(PathJoin(RIVER_ESC_PASTA, "esc.html"))))
+    // Com os arquivos soltos na pasta (modo de desenvolvimento) eles valem; sem eles, vale o pacote cifrado
+    m_bSoltas = FileExists(CalcMTASAPath(PathJoin(RIVER_ESC_PASTA, "esc.html")));
+    if (!m_bSoltas && !CarregarPacote())
         return;
 
     CGUI*              pGUI = g_pCore->GetGUI();
@@ -140,6 +147,66 @@ void CRiverEsc::Preparar()
         m_pGUI->MoveToBack();
         m_pGUI->SetZOrderingEnabled(false);
     }
+}
+
+bool CRiverEsc::CarregarPacote()
+{
+    if (!m_pacote.empty())
+        return true;
+
+    std::vector<char> dados;
+    if (!FileLoad(CalcMTASAPath(RIVER_ESC_PACOTE), dados) || dados.size() < 9 || memcmp(dados.data(), "RIVT1", 5) != 0)
+        return false;
+
+    // Decifra o corpo (mesma conta do empacotador)
+    const size_t  uiTamanho = dados.size() - 5;
+    auto*         pCorpo = reinterpret_cast<unsigned char*>(dados.data()) + 5;
+    std::uint32_t uiEstado = 0x9E3779B9u ^ static_cast<std::uint32_t>(uiTamanho);
+    for (size_t i = 0; i < uiTamanho; i++)
+    {
+        uiEstado ^= uiEstado << 13;
+        uiEstado ^= uiEstado >> 17;
+        uiEstado ^= uiEstado << 5;
+        pCorpo[i] ^= static_cast<unsigned char>(uiEstado & 0xFF) ^ RIVER_ESC_CHAVE[i % sizeof(RIVER_ESC_CHAVE)];
+    }
+
+    auto ler = [&](size_t uiPosicao, size_t uiBytes) -> std::uint32_t
+    {
+        std::uint32_t uiValor = 0;
+        for (size_t i = 0; i < uiBytes; i++)
+            uiValor |= static_cast<std::uint32_t>(pCorpo[uiPosicao + i]) << (8 * i);
+        return uiValor;
+    };
+
+    size_t              uiPosicao = 4;
+    const std::uint32_t uiArquivos = ler(0, 4);
+    if (uiArquivos == 0 || uiArquivos > 512)
+        return false;
+
+    for (std::uint32_t i = 0; i < uiArquivos; i++)
+    {
+        if (uiPosicao + 2 > uiTamanho)
+            return false;
+        const size_t uiNome = ler(uiPosicao, 2);
+        uiPosicao += 2;
+        if (uiPosicao + uiNome + 4 > uiTamanho)
+            return false;
+        const std::string strNome(reinterpret_cast<const char*>(pCorpo) + uiPosicao, uiNome);
+        uiPosicao += uiNome;
+        const size_t uiDados = ler(uiPosicao, 4);
+        uiPosicao += 4;
+        if (uiDados > uiTamanho || uiPosicao + uiDados > uiTamanho)
+            return false;
+        m_pacote[strNome] = std::string(reinterpret_cast<const char*>(pCorpo) + uiPosicao, uiDados);
+        uiPosicao += uiDados;
+    }
+
+    if (m_pacote.find("esc.html") == m_pacote.end())
+    {
+        m_pacote.clear();
+        return false;
+    }
+    return true;
 }
 
 void CRiverEsc::Destruir()
@@ -880,12 +947,32 @@ bool CRiverEsc::Events_OnResourcePathCheck(SString& strURL)
     if (strURL.empty() || strURL.Contains("..") || strURL.Contains(":") || strURL.BeginsWith("/") || strURL.BeginsWith("\\"))
         return false;
 
+    if (!m_bSoltas)
+    {
+        const std::string strNome = strURL.Replace("\\", "/");
+        if (m_pacote.find(strNome) == m_pacote.end())
+            return false;
+        strURL = SString("%s%s", RIVER_ESC_PREFIXO, strNome.c_str());
+        return true;
+    }
+
     strURL = CalcMTASAPath(PathJoin(RIVER_ESC_PASTA, strURL));
     return true;
 }
 
 bool CRiverEsc::Events_OnResourceFileCheck(const SString& strURL, CBuffer& outFileData)
 {
+    if (!m_bSoltas)
+    {
+        if (!strURL.BeginsWith(RIVER_ESC_PREFIXO))
+            return false;
+        const auto it = m_pacote.find(strURL.substr(strlen(RIVER_ESC_PREFIXO)));
+        if (it == m_pacote.end())
+            return false;
+        outFileData = CBuffer(it->second.data(), static_cast<uint>(it->second.size()));
+        return true;
+    }
+
     if (!FileExists(strURL))
         return false;
 
