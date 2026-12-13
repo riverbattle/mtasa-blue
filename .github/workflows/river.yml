@@ -6,6 +6,9 @@ on:
   push:
     branches: [river]
     tags: ['river-v*']
+    paths-ignore:
+      - 'launcher/**'
+      - 'RIVER.md'
   workflow_dispatch:
 
 permissions:

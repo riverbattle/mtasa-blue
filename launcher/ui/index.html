@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="pt-BR" style="background:#08070a">
+<head>
+<meta charset="utf-8">
+<title>River Launcher</title>
+<link rel="stylesheet" href="fontes.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="loader" id="loader"><div class="ld-in"><img src="img/r.png" alt=""><b>RIVER <i>BATTLE</i></b><i class="barra"><span></span></i><small>Carregando launcher</small></div></div>
+<header class="top" data-tauri-drag-region>
+  <div class="brand" data-tauri-drag-region><img src="img/r.png" alt=""><b>RIVER <i>BATTLE</i></b></div>
+  <div class="top-r">
+    <button class="conta" id="conta" hidden>
+      <img id="conta-foto" alt="">
+      <span><b id="conta-nome"></b><small id="conta-id"></small></span>
+    </button>
+    <button class="ic" id="btn-config" title="Configurar">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </button>
+    <button class="ic" id="btn-min" title="Minimizar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg></button>
+    <button class="ic fechar" id="btn-fechar" title="Fechar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+</header>
+
+<main class="la">
+  <div class="art"></div>
+  <div class="la-frase">
+    <div class="la-on" id="online"><b id="online-n">0</b>jogadores online agora</div>
+    <h1 id="bordao"></h1>
+    <p class="lead" id="lead"></p>
+    <p class="aviso" id="aviso" hidden></p>
+  </div>
+  <div class="la-barra">
+    <div class="la-prog" id="lc-barra" hidden><i></i></div>
+    <button class="btn big" id="btn-principal" disabled>
+      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg>
+      <span id="btn-texto">Carregando</span>
+    </button>
+    <div class="la-st">
+      <div><b id="st-servidor">...</b><span>Servidor</span></div>
+    </div>
+    <button class="la-site" id="btn-site">Site</button>
+  </div>
+  <b id="st-jogo" hidden></b><b id="st-gta" hidden></b><b id="st-protecao" hidden></b>
+</main>
+
+<div class="painel" id="painel" hidden>
+  <div class="caixa larga">
+    <div class="cab">
+      <h2>Configurações</h2>
+      <button class="ic" id="painel-fechar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="abas">
+      <button class="aba on" data-aba="jogo">Jogo</button>
+      <button class="aba" data-aba="audio">Áudio</button>
+      <button class="aba" data-aba="launcher">Launcher</button>
+    </div>
+
+    <div class="pagina" data-pagina="jogo">
+      <div class="campo"><label for="cj-nick">Apelido</label><input id="cj-nick" maxlength="22" spellcheck="false" placeholder="Seu nome no jogo"></div>
+      <div class="campo"><label for="cj-tela">Modo de tela</label>
+        <select id="cj-tela"><option value="cheia">Tela cheia</option><option value="borda">Tela cheia sem borda</option><option value="janela">Janela</option></select></div>
+      <div class="campo"><label for="cj-fps">Limite de FPS</label>
+        <select id="cj-fps"><option value="60">60</option><option value="75">75</option><option value="100">100</option><option value="120">120</option><option value="144">144</option><option value="165">165</option><option value="240">240</option><option value="0">Sem limite</option></select></div>
+      <div class="campo"><label for="cj-fov">Campo de visão <b id="cj-fov-v"></b></label><input type="range" id="cj-fov" min="70" max="100" step="1"></div>
+    </div>
+
+    <div class="pagina" data-pagina="audio" hidden>
+      <div class="campo"><label for="cj-mastervolume">Volume geral <b></b></label><input type="range" id="cj-mastervolume" min="0" max="100" step="1"></div>
+      <div class="campo"><label for="cj-sfxvolume">Efeitos do jogo <b></b></label><input type="range" id="cj-sfxvolume" min="0" max="100" step="1"></div>
+      <div class="campo"><label for="cj-mtavolume">Sons do servidor <b></b></label><input type="range" id="cj-mtavolume" min="0" max="100" step="1"></div>
+      <div class="campo"><label for="cj-radiovolume">Rádio <b></b></label><input type="range" id="cj-radiovolume" min="0" max="100" step="1"></div>
+      <div class="campo"><label for="cj-voicevolume">Voz dos jogadores <b></b></label><input type="range" id="cj-voicevolume" min="0" max="100" step="1"></div>
+    </div>
+
+    <div class="pagina" data-pagina="launcher" hidden>
+      <div class="linha">
+        <div><small>Pasta do jogo</small><code id="cfg-jogo"></code></div>
+        <button class="btn sm ghost" id="cfg-abrir">Abrir</button>
+      </div>
+      <div class="linha">
+        <div><small>GTA San Andreas</small><code id="cfg-gta"></code></div>
+      </div>
+      <div class="linha">
+        <div><small>Servidor de teste (vazio = oficial)</small><input id="cfg-endereco" placeholder="127.0.0.1:22003" spellcheck="false"></div>
+        <button class="btn sm ghost" id="cfg-endereco-ok">Salvar</button>
+      </div>
+      <div class="linha">
+        <div><small>Conta</small><code id="cfg-conta">Nenhuma conta ligada</code></div>
+        <button class="btn sm ghost" id="cfg-sair" hidden>Sair</button>
+      </div>
+      <div class="linha">
+        <div><small>Versão</small><code id="cfg-versao"></code></div>
+      </div>
+    </div>
+
+    <div class="rodape" id="cj-rodape">
+      <p id="cj-msg">As mudanças valem na próxima vez que o jogo abrir</p>
+      <button class="btn" id="cj-salvar">Salvar</button>
+    </div>
+  </div>
+</div>
+
+<div class="painel instalar" id="instalar" hidden>
+  <div class="caixa">
+    <div class="cab"><h2>Instalar o River Battle</h2></div>
+    <div class="linha">
+      <div><small>Local de instalação</small><code id="inst-pasta"></code></div>
+    </div>
+    <div class="linha fim">
+      <p id="inst-msg">O launcher será instalado nesta pasta e um atalho será criado na área de trabalho</p>
+      <button class="btn" id="inst-ok">Instalar</button>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

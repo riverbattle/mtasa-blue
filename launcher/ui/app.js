@@ -1,0 +1,333 @@
+const BORDAO = 'River Battle, seu novo Battle Royale';
+const chamar = (cmd, dados) => window.__TAURI__.core.invoke(cmd, dados);
+const el = id => document.getElementById(id);
+
+const estado = {
+  versao: '', cliente: null, pastaCliente: '', gta: null, logado: false,
+  site: null, semSite: false, conta: null, jogando: false,
+  entrando: null, abrindo: false, alerta: false, baixando: null,
+};
+
+const tamanho = b => b >= 1073741824 ? (b / 1073741824).toFixed(1).replace('.', ',') + ' GB' : Math.max(1, Math.round(b / 1048576)) + ' MB';
+
+const versaoMenor = (a, b) => {
+  const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); }
+  return false;
+};
+
+function acao() {
+  const s = estado.site;
+  if (s && s.versaoMinima && versaoMenor(estado.versao, s.versaoMinima)) return { texto: 'Atualizar launcher', fazer: () => chamar('abrir', { caminho: '/launcher' }) };
+  if (estado.entrando) return { texto: 'Aguardando', parado: true };
+  if (!estado.logado && !(s && s.semRotas)) return { texto: 'Entrar com Discord', fazer: entrar };
+  if (estado.baixando) {
+    const b = estado.baixando;
+    if (b.fase === 'instalando') return { texto: 'Instalando', parado: true };
+    return { texto: 'Baixando ' + (b.total ? Math.floor(b.baixado / b.total * 100) : 0) + '%', parado: true };
+  }
+  if (estado.semSite) return { texto: 'Sem conexão', parado: true };
+  if (!estado.cliente) return s && s.clienteVersao ? { texto: 'Baixar o jogo', fazer: baixar } : { texto: 'Em breve', parado: true };
+  if (s && s.clienteVersao && s.clienteVersao !== estado.cliente) return { texto: 'Atualizar o jogo', fazer: baixar };
+  if (s && s.manutencao) return { texto: 'Em manutenção', parado: true };
+  if (estado.jogando) return { texto: 'Jogando', parado: true };
+  if (estado.abrindo) return { texto: 'Abrindo', parado: true };
+  return { texto: 'Jogar', fazer: jogar };
+}
+
+function aviso(texto, erro) {
+  const a = el('aviso');
+  a.hidden = !texto;
+  a.classList.toggle('erro', !!erro);
+  a.innerHTML = '';
+  if (texto) a.append(...[].concat(texto));
+}
+
+function selo(id, texto, bom) {
+  const b = el(id);
+  b.textContent = texto;
+  b.className = bom ? 'bom' : 'ruim';
+}
+
+let ultimaPresenca = '';
+let abrindoTimer = null;
+function avisarDiscord() {
+  const s = estado.site;
+  const detalhes = estado.jogando ? 'Jogando River Battle' : estado.baixando ? 'Baixando o jogo' : 'No launcher';
+  const situacao = s && !s.semRotas && Number(s.online) > 0 ? Number(s.online).toLocaleString('pt-BR') + ' jogando agora' : 'Battle Royale em San Andreas';
+  const chave = detalhes + '|' + situacao;
+  if (chave === ultimaPresenca) return;
+  ultimaPresenca = chave;
+  chamar('presenca', { detalhes, situacao }).catch(() => {});
+}
+
+function pintar() {
+  avisarDiscord();
+  const a = acao();
+  el('btn-texto').textContent = a.texto;
+  el('btn-principal').disabled = !!a.parado;
+  const bx = estado.baixando;
+  el('lc-barra').hidden = !bx;
+  if (bx) el('lc-barra').firstElementChild.style.width = (bx.fase === 'instalando' ? 100 : bx.total ? bx.baixado / bx.total * 100 : 0) + '%';
+
+  const s = estado.site;
+  el('online-n').textContent = s ? Number(s.online || 0).toLocaleString('pt-BR') : '0';
+  el('online').classList.toggle('off', !s || !!s.manutencao);
+  el('lead').textContent = s && s.aviso ? s.aviso : '';
+  const frase = (s && s.bordao) || BORDAO, corte = frase.indexOf(',');
+  if (el('bordao').dataset.frase !== frase) {
+    el('bordao').dataset.frase = frase; el('bordao').textContent = '';
+    const a = document.createElement('span'); a.textContent = corte > 0 ? frase.slice(0, corte + 1) : frase;
+    el('bordao').append(a);
+    if (corte > 0) { const b = document.createElement('span'); b.className = 'rosa'; b.textContent = frase.slice(corte + 1).trim(); el('bordao').append(b); }
+  }
+
+  selo('st-servidor', estado.semSite ? 'Sem conexão' : !s ? '...' : s.manutencao ? 'Manutenção' : 'Online', !!s && !s.manutencao);
+  const desatualizado = !!(estado.cliente && s && s.clienteVersao && s.clienteVersao !== estado.cliente);
+  selo('st-jogo', estado.baixando ? 'Baixando' : !estado.cliente ? 'Não baixado' : desatualizado ? 'Atualizar' : 'Em dia', !!estado.cliente && !desatualizado && !estado.baixando);
+  selo('st-gta', estado.gta ? 'Instalado' : 'Não achei', !!estado.gta);
+  selo('st-protecao', !estado.logado ? 'Desligada' : estado.alerta ? 'Alerta' : 'Ativa', estado.logado && !estado.alerta);
+
+  const c = estado.conta;
+  el('conta').hidden = !c;
+  if (c) {
+    el('conta-nome').textContent = c.nome;
+    el('conta-id').textContent = 'ID ' + c.id;
+    if (c.avatar && el('conta-foto').getAttribute('src') !== c.avatar) el('conta-foto').src = c.avatar;
+  }
+  el('cfg-jogo').textContent = estado.pastaCliente;
+  if (document.activeElement !== el('cfg-endereco')) el('cfg-endereco').value = estado.enderecoTeste || '';
+  el('cfg-gta').textContent = estado.gta || 'Não achei, o jogo pergunta a pasta na primeira vez';
+  el('cfg-conta').textContent = c ? `${c.nome} (ID ${c.id})` : 'Nenhuma conta ligada';
+  el('cfg-sair').hidden = !estado.logado;
+  el('cfg-versao').textContent = 'Launcher ' + estado.versao + (estado.cliente ? ' · Jogo ' + estado.cliente : '');
+}
+
+async function buscarSite() {
+  try {
+    estado.site = await chamar('config_site');
+    estado.semSite = false;
+  } catch (e) {
+    estado.semSite = true;
+  }
+  pintar();
+}
+
+async function pulso() {
+  ultimaPresenca = '';
+  try {
+    const erroJogo = await chamar('erro_do_jogo').catch(() => null);
+    if (erroJogo) { estado.abrindo = false; aviso(erroJogo, true); }
+    const r = await chamar('pulso');
+    if (r.deslogado) {
+      estado.jogando = !!r.jogando;
+      if (estado.logado) aviso('Sua sessão acabou, entre de novo com o Discord', true);
+      estado.logado = false; estado.conta = null;
+    } else {
+      estado.semSite = false;
+      estado.conta = r.conta || estado.conta;
+      estado.jogando = !!r.jogando;
+      if (estado.jogando) estado.abrindo = false;
+      estado.alerta = !!r.alerta;
+      if (estado.site && typeof r.online === 'number') estado.site.online = r.online;
+      if (r.alerta) aviso('Feche os programas proibidos antes de jogar: ' + r.alerta, true);
+      else if (el('aviso').classList.contains('erro')) aviso('');
+    }
+  } catch (e) {
+    estado.semSite = true;
+  }
+  pintar();
+}
+
+async function entrar() {
+  try {
+    const r = await chamar('entrar');
+    const cod = document.createElement('b');
+    cod.textContent = r.codigo;
+    aviso(['Confirme no navegador que abriu. O código desta vez é ', cod]);
+    estado.entrando = { segredo: r.segredo, ate: Date.now() + 10 * 60e3 };
+    pintar();
+    conferir();
+  } catch (e) {
+    aviso(String(e), true);
+  }
+}
+
+async function conferir() {
+  const t = estado.entrando;
+  if (!t) return;
+  if (Date.now() > t.ate) {
+    estado.entrando = null;
+    aviso('O tempo para confirmar acabou, tente de novo', true);
+    return pintar();
+  }
+  try {
+    const r = await chamar('conferir_entrada', { segredo: t.segredo });
+    if (r.ok) {
+      estado.entrando = null; estado.logado = true; estado.conta = r.conta || null;
+      aviso('');
+      pintar();
+      return pulso();
+    }
+  } catch (e) {
+    estado.entrando = null;
+    aviso(String(e), true);
+    return pintar();
+  }
+  setTimeout(conferir, 2500);
+}
+
+async function baixar() {
+  const s = estado.site;
+  estado.baixando = { fase: 'baixando', baixado: 0, total: (s && s.clienteTamanho) || 0 };
+  aviso(s && s.clienteTamanho ? 'Baixando o River Battle, ' + tamanho(s.clienteTamanho) + '. Não feche o launcher' : 'Baixando o River Battle. Não feche o launcher');
+  pintar();
+  try {
+    estado.cliente = await chamar('cliente_atualizar');
+    aviso('');
+  } catch (e) {
+    aviso(String(e), true);
+  }
+  estado.baixando = null;
+  pintar();
+}
+
+async function jogar() {
+  estado.abrindo = true; pintar();
+  try {
+    await pulso();
+    if (estado.alerta) return;
+    await chamar('jogar', { endereco: estado.site && estado.site.endereco });
+    aviso('O jogo está abrindo e já entra no River Battle. Deixe o launcher aberto enquanto joga');
+  } catch (e) {
+    aviso(String(e), true);
+    estado.abrindo = false;
+  } finally {
+    pintar();
+    // Confere com frequencia enquanto o jogo abre; o botao fica em "Abrindo" ate o jogo entrar (ou desistir em 60s)
+    let voltas = 0;
+    clearInterval(abrindoTimer);
+    abrindoTimer = setInterval(async () => {
+      voltas++;
+      await pulso();
+      if (estado.jogando || !estado.abrindo || voltas >= 20) {
+        clearInterval(abrindoTimer);
+        estado.abrindo = false;
+        pintar();
+      }
+    }, 3000);
+  }
+}
+
+el('btn-principal').onclick = () => { const a = acao(); if (a.fazer) a.fazer(); };
+el('btn-site').onclick = () => chamar('abrir', { caminho: '/' });
+el('btn-min').onclick = () => chamar('minimizar');
+el('btn-fechar').onclick = () => chamar('fechar');
+el('btn-config').onclick = el('conta').onclick = () => { el('painel').hidden = false; carregarConfig(); };
+el('painel-fechar').onclick = () => { el('painel').hidden = true; };
+el('painel').onclick = e => { if (e.target === el('painel')) el('painel').hidden = true; };
+el('cfg-abrir').onclick = () => chamar('abrir_pasta').catch(() => {});
+el('cfg-endereco-ok').onclick = async () => {
+  try {
+    estado.enderecoTeste = await chamar('definir_endereco', { endereco: el('cfg-endereco').value });
+    el('painel').hidden = true;
+    aviso(estado.enderecoTeste ? 'Modo de teste: o jogo vai entrar em ' + estado.enderecoTeste : '');
+    pintar();
+  } catch (e) { el('painel').hidden = true; aviso(String(e), true); }
+};
+window.__TAURI__.event.listen('cliente-progresso', e => {
+  if (!estado.baixando) return;
+  estado.baixando = e.payload;
+  pintar();
+});
+el('cfg-sair').onclick = async () => {
+  await chamar('sair_conta').catch(() => {});
+  estado.logado = false; estado.conta = null; estado.alerta = false;
+  el('painel').hidden = true;
+  aviso('');
+  pintar();
+};
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+// ---------- configurações do jogo ----------
+const VOLUMES = ['mastervolume', 'sfxvolume', 'mtavolume', 'radiovolume', 'voicevolume'];
+const pintarFaixa = f => {
+  const p = (f.value - f.min) / (f.max - f.min) * 100;
+  f.style.setProperty('--p', p + '%');
+  const rotulo = f.closest('.campo').querySelector('label b');
+  if (rotulo) rotulo.textContent = f.id === 'cj-fov' ? f.value : f.value + '%';
+};
+const dizerConfig = (texto, classe) => { el('cj-msg').textContent = texto; el('cj-msg').className = classe || ''; };
+
+async function carregarConfig() {
+  const c = await chamar('config_jogo_ler').catch(() => ({}));
+  el('cj-nick').value = c.nick || '';
+  el('cj-tela').value = c.display_windowed === '1' ? 'janela' : (c.display_fullscreen_style && c.display_fullscreen_style !== '0') ? 'borda' : 'cheia';
+  const fps = c.fps_limit || '100';
+  if (![...el('cj-fps').options].some(o => o.value === fps)) el('cj-fps').add(new Option(fps, fps));
+  el('cj-fps').value = fps;
+  el('cj-fov').value = c.fov || 70;
+  for (const v of VOLUMES) el('cj-' + v).value = Math.round((c[v] === null || c[v] === undefined ? 1 : Number(c[v])) * 100);
+  document.querySelectorAll('.campo input[type=range]').forEach(pintarFaixa);
+  dizerConfig(estado.cliente ? 'As mudanças valem na próxima vez que o jogo abrir' : 'Baixe o jogo para poder configurar');
+}
+
+document.querySelectorAll('.campo input[type=range]').forEach(f => { f.oninput = () => pintarFaixa(f); });
+document.querySelectorAll('.aba').forEach(a => {
+  a.onclick = () => {
+    document.querySelectorAll('.aba').forEach(x => x.classList.toggle('on', x === a));
+    document.querySelectorAll('.pagina').forEach(p => { p.hidden = p.dataset.pagina !== a.dataset.aba; });
+    el('cj-rodape').hidden = a.dataset.aba === 'launcher';
+  };
+});
+el('cj-salvar').onclick = async () => {
+  const tela = el('cj-tela').value;
+  const valores = {
+    fps_limit: el('cj-fps').value,
+    fov: el('cj-fov').value,
+    display_windowed: tela === 'janela' ? '1' : '0',
+    display_fullscreen_style: tela === 'borda' ? '1' : '0',
+  };
+  if (el('cj-nick').value.trim()) valores.nick = el('cj-nick').value.trim();
+  for (const v of VOLUMES) valores[v] = (el('cj-' + v).value / 100).toFixed(2);
+  try {
+    await chamar('config_jogo_gravar', { valores });
+    dizerConfig('Salvo', 'bom');
+  } catch (e) {
+    dizerConfig(String(e), 'erro');
+  }
+};
+
+el('inst-ok').onclick = async () => {
+  el('inst-ok').disabled = true;
+  el('inst-ok').textContent = 'Instalando';
+  try {
+    await chamar('instalar');
+  } catch (e) {
+    el('inst-msg').textContent = String(e);
+    el('inst-msg').className = 'erro';
+    el('inst-ok').disabled = false;
+    el('inst-ok').textContent = 'Instalar';
+  }
+};
+
+(async () => {
+  const abriu = Date.now();
+  const tirarCarregamento = () => setTimeout(() => el('loader').classList.add('fora'), Math.max(0, 1200 - (Date.now() - abriu)));
+  Object.assign(estado, await chamar('estado_inicial'));
+  if (estado.instalado === false) {
+    el('inst-pasta').textContent = estado.pastaLauncher;
+    el('instalar').hidden = false;
+    pintar();
+    tirarCarregamento();
+    return;
+  }
+  pintar();
+  // Versão nova do launcher publicada? Baixa, troca e reabre sozinho
+  if (await chamar('launcher_atualizar').catch(() => false)) return;
+  await buscarSite();
+  tirarCarregamento();
+  await pulso();
+  setInterval(pulso, 30000);
+  setInterval(buscarSite, 120000);
+})();

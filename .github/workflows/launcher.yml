@@ -1,0 +1,67 @@
+name: River Launcher
+
+on:
+  push:
+    paths:
+      - 'launcher/**'
+      - '.github/workflows/launcher.yml'
+  workflow_dispatch:
+
+jobs:
+  instalador:
+    runs-on: windows-latest
+    env:
+      RIVER_PUBLICAR: ${{ secrets.RIVER_PUBLICAR }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: launcher/src-tauri
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Gerar o instalador
+        working-directory: launcher
+        run: npx --yes @tauri-apps/cli@2 build
+      - name: Separar o instalador com a cara do launcher
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory saida | Out-Null
+          Copy-Item launcher/src-tauri/target/release/river-launcher.exe saida/RiverBattle-Setup.exe
+          Compress-Archive -Path saida/RiverBattle-Setup.exe -DestinationPath saida/RiverBattle-Setup.zip
+      - name: Manifesto do launcher
+        shell: pwsh
+        run: |
+          $versao = (Get-Content launcher/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $hash = (Get-FileHash saida/RiverBattle-Setup.exe -Algorithm SHA256).Hash.ToLower()
+          [ordered]@{
+            versao  = $versao
+            url     = "https://github.com/riverbattle/mtasa-blue/releases/download/launcher/RiverBattle-Setup.exe"
+            sha256  = $hash
+            tamanho = (Get-Item saida/RiverBattle-Setup.exe).Length
+          } | ConvertTo-Json | Set-Content saida/launcher.json -Encoding utf8NoBOM
+          Get-Content saida/launcher.json
+
+      # Publica o launcher onde os jogadores conseguem baixar (Release fixa "launcher" do repositório público).
+      # Só roda se o segredo RIVER_PUBLICAR existir neste repositório.
+      - name: Publicar para os jogadores
+        if: env.RIVER_PUBLICAR != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.RIVER_PUBLICAR }}
+        run: |
+          gh release view launcher -R riverbattle/mtasa-blue *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create launcher -R riverbattle/mtasa-blue --title "River Launcher" --notes "Instalador e atualizações do River Launcher" --latest=false --target river
+          }
+          gh release upload launcher saida/RiverBattle-Setup.exe saida/RiverBattle-Setup.zip -R riverbattle/mtasa-blue --clobber
+          gh release upload launcher saida/launcher.json -R riverbattle/mtasa-blue --clobber
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: River-Launcher
+          path: |
+            saida/RiverBattle-Setup.exe
+            saida/RiverBattle-Setup.zip
+            launcher/src-tauri/target/release/bundle/nsis/*.exe
