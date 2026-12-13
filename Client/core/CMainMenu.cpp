@@ -558,14 +558,19 @@ void CMainMenu::Update()
         else if (bMenuAberto && !bJanelas)
             szModo = bRiverAbertura ? (riverEsc.Disponivel() ? "abertura" : "") : "menu";
 
-        // Enquanto a pagina carrega, na abertura do jogo, a tela fica preta em vez de mostrar o menu antigo
         const bool bRiver = riverEsc.Definir(szModo);
-        if ((bRiver && bMenuAberto) || (!bNoJogo && bMenuAberto && !bJanelas && !bRiverAbertura && riverEsc.Aguardando()))
+
+        // Tela de abertura do River (fundo preto com o logo), enquanto a pagina nao carregou
+        const bool bAberturaRiver = !bNoJogo && bMenuAberto && bRiverAbertura && !bJanelas && !bRiver;
+
+        // Esconde o menu antigo (fundo, logo e tudo) quando a pagina do River ou a tela de abertura estao no lugar dele
+        if ((bRiver && bMenuAberto) || bAberturaRiver || (!bNoJogo && bMenuAberto && !bJanelas && !bRiverAbertura && riverEsc.Aguardando()))
         {
             m_pCanvas->SetVisible(false);
             m_pBackground->SetVisible(false);
             m_pFiller->SetVisible(false);
             m_pFiller2->SetVisible(false);
+            m_pLogo->SetVisible(false);
             g_bRiverMenuOculto = true;
         }
         else if (g_bRiverMenuOculto)
@@ -577,18 +582,17 @@ void CMainMenu::Update()
                 m_pBackground->SetVisible(true);
                 m_pFiller->SetVisible(true);
                 m_pFiller2->SetVisible(true);
+                m_pLogo->SetVisible(true);
             }
         }
-        // Abertura: fundo preto com o logo, por cima do menu antigo, ate o jogo entrar no servidor
         {
             static bool bRiverLogoVisivel = false;
-            const bool  bMostrar = !bNoJogo && bMenuAberto && bRiverAbertura && !bJanelas && !bRiver;
-            if (bMostrar != bRiverLogoVisivel)
+            if (bAberturaRiver != bRiverLogoVisivel)
             {
-                bRiverLogoVisivel = bMostrar;
-                m_pRiverFundo->SetVisible(bMostrar);
-                m_pRiverAbertura->SetVisible(bMostrar);
-                if (bMostrar)
+                bRiverLogoVisivel = bAberturaRiver;
+                m_pRiverFundo->SetVisible(bAberturaRiver);
+                m_pRiverAbertura->SetVisible(bAberturaRiver);
+                if (bAberturaRiver)
                 {
                     m_pRiverFundo->BringToFront();
                     m_pRiverAbertura->BringToFront();
