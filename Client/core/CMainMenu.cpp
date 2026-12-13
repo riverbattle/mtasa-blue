@@ -564,7 +564,8 @@ void CMainMenu::Update()
         const bool bAberturaRiver = !bNoJogo && bMenuAberto && bRiverAbertura && !bJanelas && !bRiver;
 
         // Esconde o menu antigo (fundo, logo e tudo) quando a pagina do River ou a tela de abertura estao no lugar dele
-        if ((bRiver && bMenuAberto) || bAberturaRiver || (!bNoJogo && bMenuAberto && !bJanelas && !bRiverAbertura && riverEsc.Aguardando()))
+        // bRiver sozinho (sem exigir bMenuAberto) esconde o menu antigo tambem no carregamento, onde ele piscava
+        if (bRiver || bAberturaRiver || (!bNoJogo && bMenuAberto && !bJanelas && !bRiverAbertura && riverEsc.Aguardando()))
         {
             m_pCanvas->SetVisible(false);
             m_pBackground->SetVisible(false);
