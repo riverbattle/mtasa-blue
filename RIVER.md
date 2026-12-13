@@ -7,7 +7,7 @@ O River Battle não é afiliado à equipe do Multi Theft Auto, à Rockstar Games
 ## O que muda em relação ao MTA original
 
 - `Shared/sdk/version.h`: tipo de build `VERSION_TYPE_UNSTABLE`, como a documentação de forks do MTA pede para clientes públicos.
-- `utils/buildactions/install_data.lua`: usa o `netc.dll` de suporte a forks.
+- `utils/buildactions/install_data.lua`: usa o `netc.dll` comum de desenvolvimento (o de suporte a forks não é compatível com o código atual).
 - `Shared/sdk/river.h`: endereço do servidor e ajustes do cliente.
 - `Client/core/CCore.cpp`: sem endereço na linha de comando, o cliente entra direto no servidor do River Battle.
 - `Client/core/CMainMenu.cpp`: o menu fica sem conexão rápida, lista de servidores, hospedar jogo e editor de mapa.

@@ -10,7 +10,9 @@ local BASE_URL = "https://mirror-cdn.multitheftauto.com/bdata/"
 local NET_PATH_X86_WIN   = BASE_URL .. "net.dll"
 local NET_PATH_X64_WIN   = BASE_URL .. "net_64.dll"
 local NET_PATH_ARM64_WIN = BASE_URL .. "net_arm64.dll"
-local NETC_PATH_WIN      = BASE_URL .. "fork-support/netc.dll"
+-- River Battle: o netc de "fork-support" (anticheat completo para forks) esta parado em dez/2025
+-- (modulo 0x0B4) e este codigo espera 0x0B5, entao por enquanto usa o netc comum de desenvolvimento.
+local NETC_PATH_WIN      = BASE_URL .. "netc.dll"
 
 local NET_PATH_X86_LINUX   = BASE_URL .. "net.so"
 local NET_PATH_X64_LINUX   = BASE_URL .. "net_64.so"
