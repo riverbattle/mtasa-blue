@@ -155,36 +155,69 @@ SString CLocalization::GetLanguageNativeName(SString strLocale)
     return strNativeName;
 }
 
+// River Battle: troca o nome do MTA pelo do River em todo texto de interface, em qualquer idioma.
+// A janela "Sobre" (creditos e licenca do MTA) nao passa por aqui e continua como no original.
+static SString RiverMarca(const SString& strTexto)
+{
+    if (strTexto.find("MTA") == std::string::npos && strTexto.find("Multi Theft Auto") == std::string::npos)
+        return strTexto;
+
+    std::string s = strTexto;
+    auto trocar = [&s](const std::string& de, const std::string& para)
+    {
+        for (std::size_t pos = s.find(de); pos != std::string::npos; pos = s.find(de, pos + para.length()))
+            s.replace(pos, de.length(), para);
+    };
+    trocar("Multi Theft Auto: San Andreas", "River Battle");
+    trocar("Multi Theft Auto", "River Battle");
+    trocar("MTA: San Andreas", "River Battle");
+    trocar("MTA:SA", "River Battle");
+    trocar("MTASA", "River Battle");
+
+    // "MTA" sozinho, sem mexer em enderecos, nomes de arquivo ou codigos
+    auto letra = [](char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '/' || c == '\\' || c == ':'; };
+    for (std::size_t pos = s.find("MTA"); pos != std::string::npos; pos = s.find("MTA", pos + 1))
+    {
+        const bool antes = pos > 0 && letra(s[pos - 1]);
+        const bool depois = pos + 3 < s.length() && letra(s[pos + 3]) && s[pos + 3] != '.' && s[pos + 3] != ':';
+        if (antes || depois)
+            continue;
+        s.replace(pos, 3, "River Battle");
+        pos += 11;
+    }
+    return SString(s);
+}
+
 SString CLocalization::Translate(const SString& strMessage)
 {
     if (!m_pCurrentLang)
-        return strMessage;
+        return RiverMarca(strMessage);
 
-    return m_pCurrentLang->Translate(strMessage);
+    return RiverMarca(m_pCurrentLang->Translate(strMessage));
 }
 
 SString CLocalization::TranslateWithContext(const SString& strContext, const SString& strMessage)
 {
     if (!m_pCurrentLang)
-        return strMessage;
+        return RiverMarca(strMessage);
 
-    return m_pCurrentLang->TranslateWithContext(strContext, strMessage);
+    return RiverMarca(m_pCurrentLang->TranslateWithContext(strContext, strMessage));
 }
 
 SString CLocalization::TranslatePlural(const SString& strSingular, const SString& strPlural, const int iNum)
 {
     if (!m_pCurrentLang)
-        return (iNum == 1 ? strSingular : strPlural);
+        return RiverMarca(iNum == 1 ? strSingular : strPlural);
 
-    return m_pCurrentLang->TranslatePlural(strSingular, strPlural, iNum);
+    return RiverMarca(m_pCurrentLang->TranslatePlural(strSingular, strPlural, iNum));
 }
 
 SString CLocalization::TranslatePluralWithContext(const SString& strContext, const SString& strSingular, const SString& strPlural, int iNum)
 {
     if (!m_pCurrentLang)
-        return (iNum == 1 ? strSingular : strPlural);
+        return RiverMarca(iNum == 1 ? strSingular : strPlural);
 
-    return m_pCurrentLang->TranslatePluralWithContext(strContext, strSingular, strPlural, iNum);
+    return RiverMarca(m_pCurrentLang->TranslatePluralWithContext(strContext, strSingular, strPlural, iNum));
 }
 
 SString CLocalization::GetTranslators()
