@@ -333,7 +333,7 @@ void CConnectManager::DoPulse()
                 // arquivo que o launcher le e fecha o jogo, em vez de deixar o jogador parado numa tela.
                 if (CRiverEsc::Instancia().Disponivel() && strError.length() > 0)
                 {
-                    FileSave(PathJoin(CCore::GetSingleton().GetLaunchPath(), "river-erro.txt"), strError);
+                    FileSave(PathJoin(GetLaunchPath(), "river-erro.txt"), strError);
                     CCore::GetSingleton().GetNetwork()->SetConnectionError(0);
                     Abort();
                     CCore::GetSingleton().Quit();
