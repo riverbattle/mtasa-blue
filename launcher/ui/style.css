@@ -184,6 +184,6 @@ body { grid-template-rows: 1fr; position: relative; }
 /* Campo de senha do servidor, na area de texto, com a cara do launcher */
 .la-senha { margin-top: 20px; display: grid; gap: 7px; max-width: 320px; }
 .la-senha > span { font: 700 9.5px/1 var(--body); letter-spacing: .2em; text-transform: uppercase; color: var(--muted); }
-.la-senha input { width: 100%; height: 46px; padding: 0 16px; border: 1px solid var(--line); background: rgba(8,7,10,.7); color: #fff; font: 500 15px/1 var(--body); border-radius: 12px; outline: none; transition: border-color .15s; }
+.la-senha input { width: 100%; height: 44px; padding: 0 16px; border: 1px solid var(--line-2); background: rgba(8,7,10,.82); color: #fff; font: 500 15px/1 var(--body); outline: none; transition: border-color .15s; }
 .la-senha input:focus { border-color: var(--accent); }
 .la-senha input::placeholder { color: #6f6a74; }

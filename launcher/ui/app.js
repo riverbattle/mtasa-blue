@@ -19,7 +19,7 @@ const versaoMenor = (a, b) => {
 
 function acao() {
   const s = estado.site;
-  if (s && s.versaoMinima && versaoMenor(estado.versao, s.versaoMinima)) return { texto: 'Atualizar launcher', fazer: () => chamar('abrir', { caminho: '/launcher' }) };
+  if (s && s.versaoMinima && versaoMenor(estado.versao, s.versaoMinima)) return { texto: 'Atualizar o launcher', parado: false, fazer: () => chamar('abrir', { caminho: '/launcher' }), desatualizado: true };
   if (estado.entrando) return { texto: 'Aguardando', parado: true };
   if (!estado.logado && !(s && s.semRotas)) return { texto: 'Entrar com Discord', fazer: entrar };
   if (estado.baixando) {
@@ -78,6 +78,7 @@ function pintar() {
   const a = acao();
   el('btn-texto').textContent = a.texto;
   el('btn-principal').disabled = !!a.parado;
+  if (a.desatualizado) aviso('Seu launcher está desatualizado. Atualize para continuar jogando.', true);
   const bx = estado.baixando;
   el('lc-barra').hidden = !bx;
   if (bx) el('lc-barra').firstElementChild.style.width = (bx.fase === 'instalando' ? 100 : bx.total ? bx.baixado / bx.total * 100 : 0) + '%';
@@ -220,8 +221,9 @@ async function jogar() {
     if (estado.alerta) return;
     if (estado.requerSenha) {
       if (!estado.senhaSrv) { aviso('Digite a senha do servidor', true); estado.abrindo = false; pintar(); return; }
-      const ok = await chamar('conferir_senha', { senha: estado.senhaSrv }).catch(() => false);
-      if (!ok) { aviso('Senha incorreta', true); estado.abrindo = false; pintar(); return; }
+      // true = certo ou nao deu pra conferir (deixa o jogo validar); false = o site disse que esta errada
+      const ok = await chamar('conferir_senha', { senha: estado.senhaSrv }).catch(() => true);
+      if (ok === false) { aviso('Senha incorreta', true); estado.abrindo = false; pintar(); return; }
     }
     await chamar('jogar', { endereco: estado.site && estado.site.endereco, senha: estado.requerSenha ? estado.senhaSrv : null });
   } catch (e) {
