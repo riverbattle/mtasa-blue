@@ -85,18 +85,40 @@ qq('.liga').forEach(b => {
   pintarLiga(b);
 });
 qq('.seg').forEach(s => qq('button', s).forEach(b => {
-  b.onclick = () => { qq('button', s).forEach(x => x.classList.toggle('on', x === b)); mandarCfg(s.dataset.cfg, b.dataset.v); };
+  b.onclick = () => {
+    if (b.classList.contains('on')) return;
+    qq('button', s).forEach(x => x.classList.toggle('on', x === b)); mandarCfg(s.dataset.cfg, b.dataset.v);
+    if (REINICIA[s.dataset.cfg]) pedirReinicio();
+  };
 }));
 const fecharListas = () => qq('.sel').forEach(x => x.classList.remove('aberto'));
+const POR_PAGINA = 6;
+const REINICIA = { tela: true, resolucao: true };
 function montarLista(s) {
   s.innerHTML = '';
+  const opcoes = (s.dataset.opcoes || '').split('|').filter(Boolean);
+  const paginas = Math.max(1, Math.ceil(opcoes.length / POR_PAGINA));
+  let pagina = Math.max(0, Math.floor(Math.max(0, opcoes.indexOf(s.dataset.v)) / POR_PAGINA));
   const atual = document.createElement('button'); atual.className = 'sel-atual'; atual.textContent = s.dataset.v || '';
   const lista = document.createElement('div'); lista.className = 'sel-lista';
-  for (const v of (s.dataset.opcoes || '').split('|').filter(Boolean)) {
-    const o = document.createElement('button'); o.textContent = v; o.classList.toggle('on', v === s.dataset.v);
-    o.onclick = e => { e.stopPropagation(); s.dataset.v = v; fecharListas(); montarLista(s); mandarCfg(s.dataset.cfg, v); };
-    lista.append(o);
-  }
+  const pintar = () => {
+    lista.innerHTML = '';
+    for (const v of opcoes.slice(pagina * POR_PAGINA, pagina * POR_PAGINA + POR_PAGINA)) {
+      const o = document.createElement('button'); o.textContent = v; o.classList.toggle('on', v === s.dataset.v);
+      o.onclick = e => { e.stopPropagation(); fecharListas(); if (v !== s.dataset.v) { s.dataset.v = v; mandarCfg(s.dataset.cfg, v); if (REINICIA[s.dataset.cfg]) pedirReinicio(); } montarLista(s); };
+      lista.append(o);
+    }
+    if (paginas > 1) {
+      const pe = document.createElement('div'); pe.className = 'sel-pag';
+      const antes = document.createElement('button'); antes.className = 'seta esq'; antes.disabled = pagina === 0;
+      const depois = document.createElement('button'); depois.className = 'seta dir'; depois.disabled = pagina === paginas - 1;
+      const onde = document.createElement('span'); onde.textContent = (pagina + 1) + ' de ' + paginas;
+      antes.onclick = e => { e.stopPropagation(); if (pagina > 0) { pagina--; pintar(); } };
+      depois.onclick = e => { e.stopPropagation(); if (pagina < paginas - 1) { pagina++; pintar(); } };
+      pe.append(antes, onde, depois); lista.append(pe);
+    }
+  };
+  pintar();
   atual.onclick = e => { e.stopPropagation(); const abrir = !s.classList.contains('aberto'); fecharListas(); s.classList.toggle('aberto', abrir); };
   s.append(atual, lista);
 }
@@ -112,7 +134,12 @@ window.riverConfig = c => {
   for (const s of qq('.seg[data-cfg]')) if (c[s.dataset.cfg] !== undefined) qq('button', s).forEach(x => x.classList.toggle('on', x.dataset.v === String(c[s.dataset.cfg])));
   for (const i of qq('input[type=text][data-cfg]')) if (c[i.dataset.cfg] !== undefined && document.activeElement !== i) i.value = c[i.dataset.cfg];
   const r = q('.sel[data-cfg=resolucao]');
-  if (r && Array.isArray(c.resolucoes) && c.resolucoes.length) { r.dataset.opcoes = c.resolucoes.join('|'); r.dataset.v = c.resolucao || c.resolucoes[0]; montarLista(r); }
+  if (r && Array.isArray(c.resolucoes) && c.resolucoes.length) {
+    // da maior para a menor, sem repetidas e sem as pequenas demais
+    const medidas = [...new Set(c.resolucoes)].map(t => t.split(' x ').map(Number)).filter(m => m[0] >= 1024 && m[1] >= 720 || m.join(' x ') === c.resolucao);
+    medidas.sort((a, b) => b[0] - a[0] || b[1] - a[1]);
+    r.dataset.opcoes = medidas.map(m => m.join(' x ')).join('|'); r.dataset.v = c.resolucao || r.dataset.opcoes.split('|')[0]; montarLista(r);
+  }
 };
 
 // teclas
@@ -252,7 +279,9 @@ document.addEventListener('wheel', e => {
 }, { passive: false });
 
 // aviso e pergunta
-window.riverAviso = a => {
+let avisoDoJogo = null, avisoLocal = null;
+function pintarAviso() {
+  const a = avisoLocal || avisoDoJogo;
   q('#aviso').classList.toggle('aberto', !!a);
   if (!a) return;
   q('#aviso-titulo').textContent = String(a.titulo || '').replace(/\s*\[[A-Z0-9]+\]\s*$/, '') || 'River Battle';
@@ -263,10 +292,15 @@ window.riverAviso = a => {
     const b = document.createElement('button');
     b.className = 'btn' + (botoes.length > 1 && i === 0 ? ' ghost' : '');
     b.textContent = botoes[i];
-    b.onclick = () => enviar('aviso', i);
+    b.onclick = () => { if (a === avisoLocal) { avisoLocal = null; pintarAviso(); if (a.aoClicar) a.aoClicar(i); } else enviar('aviso', i); };
     caixa.append(b);
   }
-};
+}
+window.riverAviso = a => { avisoDoJogo = a; pintarAviso(); };
+function pedirReinicio() {
+  avisoLocal = { titulo: 'Fechar o jogo', texto: 'Essa mudança só vale depois de fechar e abrir o jogo de novo\nQuer fechar agora?', botoes: ['Depois', 'Fechar agora'], aoClicar: i => { if (i === 1) enviar('sair'); } };
+  pintarAviso();
+}
 
 // console
 const cLinhas = q('#console-linhas'), cEntrada = q('#console-entrada');
