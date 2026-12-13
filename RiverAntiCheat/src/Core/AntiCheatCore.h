@@ -5,6 +5,7 @@
 #include "Configuration/Config.h"
 #include "Core/EventDispatcher.h"
 #include "Core/ModuleManager.h"
+#include "Reporting/Reporter.h"
 #include <string>
 
 namespace river {
@@ -28,6 +29,7 @@ private:
     Config m_config;
     EventDispatcher m_dispatcher;
     ModuleManager m_modules;
+    Reporter m_reporter;
     std::string m_sessionId;
     int m_tickMs = 1000;        // intervalo do laco
     int m_heartbeatMs = 15000;  // intervalo do batimento

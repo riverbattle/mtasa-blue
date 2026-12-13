@@ -27,6 +27,11 @@ else()
     target_compile_options(RiverAC PRIVATE -Wall -Wextra)
 endif()
 
+# Bibliotecas do Windows usadas pela deteccao (janelas) e pelo envio ao site (WinHTTP).
+if (WIN32)
+    target_link_libraries(RiverAC PRIVATE winhttp user32)
+endif()
+
 # Copia a config de exemplo para junto do binario, para rodar na primeira vez.
 add_custom_command(TARGET RiverAC POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different

@@ -1,7 +1,9 @@
 // River AntiCheat - Core/AntiCheatCore.cpp
 #include "Core/AntiCheatCore.h"
 #include "Core/ApplicationLifecycle.h"
+#include "Detection/ProcessMonitor.h"
 #include "Logging/Logger.h"
+#include <memory>
 #include <chrono>
 #include <thread>
 #include <random>
@@ -36,18 +38,23 @@ Status AntiCheatCore::Init(const std::string& configPath) {
 
     Logger::Instance().Info(LogCategory::Core, "River AntiCheat iniciando, sessao " + m_sessionId);
 
-    // O Core escuta todos os eventos para registrar. Nas proximas fases o BehaviorAnalysis tambem escuta e pontua.
+    // Reporter: leva inicio, achados e encerramento pro site (que loga em Components V2 no Discord).
+    // site_url e token vem do ac.json que o launcher grava ao abrir o anticheat.
+    m_reporter.Configurar(m_config.GetString("site_url", ""), m_config.GetString("token", ""), m_sessionId);
+
+    // O Core escuta todos os eventos: registra no log local e, se for achado serio, manda pro site.
     m_dispatcher.Subscribe([this](const Event& e) { OnEvent(e); });
 
-    // Fase 2: nenhum modulo de deteccao ainda. Aqui, nas fases seguintes, cada modulo e registrado:
-    //   m_modules.Register(std::make_unique<FileIntegrityModule>(...));  // Fase 3
-    //   m_modules.Register(std::make_unique<DllMonitorModule>(...));     // Fase 4
-    // ... e assim por diante.
+    // Modulos de deteccao. Cada um e registrado aqui; o ModuleManager cuida do ciclo de vida.
+    m_modules.Register(std::make_unique<ProcessMonitor>());
 
     ModuleContext ctx;
     ctx.dispatcher = &m_dispatcher;
     ctx.sessionId = m_sessionId;
     m_modules.StartAll(ctx);
+
+    // Avisa o site que o anticheat subiu, com o nome do PC.
+    m_reporter.Iniciado();
 
     Logger::Instance().Info(LogCategory::Core, "Modulos ativos: " + std::to_string(m_modules.AtivosCount()));
     m_iniciado = true;
@@ -55,9 +62,12 @@ Status AntiCheatCore::Init(const std::string& configPath) {
 }
 
 void AntiCheatCore::OnEvent(const Event& e) {
-    // Por ora, registra. O peso e a correlacao entram com o BehaviorAnalysis (Fase 11).
+    // Registra tudo no log local.
     Logger::Instance().Info(e.category,
         "[" + std::string(ToString(e.severity)) + "] " + e.source + ": " + e.description);
+    // Achado serio (High/Critical) tambem vira log no Discord, via site.
+    if (e.severity == Severity::High || e.severity == Severity::Critical)
+        m_reporter.Deteccao(e);
 }
 
 void AntiCheatCore::Run() {
@@ -83,6 +93,7 @@ void AntiCheatCore::Run() {
 void AntiCheatCore::Shutdown() {
     if (!m_iniciado) return;
     Logger::Instance().Info(LogCategory::Core, "Encerrando, sessao " + m_sessionId);
+    m_reporter.Encerrado();
     m_modules.StopAll();
     Logger::Instance().Close();
     m_iniciado = false;
