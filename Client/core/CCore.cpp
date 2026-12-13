@@ -184,6 +184,11 @@ CCore::CCore()
 
     // Create discord rich presence
     m_pDiscordRichPresence = std::shared_ptr<CDiscordRichPresence>(new CDiscordRichPresence());
+
+    // River Battle: marca exclusiva enquanto o jogo do River esta rodando. So este cliente a cria,
+    // entao o launcher sabe diferenciar o River do MTA comum (que usa os mesmos nomes de processo).
+    // A marca cai sozinha quando o processo fecha, sem precisar de limpeza.
+    CreateMutexW(nullptr, FALSE, L"RiverBattleJogando");
 }
 
 CCore::~CCore()
