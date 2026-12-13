@@ -75,18 +75,34 @@ jobs:
           } else {
             Compress-Archive -Path InstallFiles/server/* -DestinationPath saida/servidor-windows-x64.zip -CompressionLevel Optimal
           }
-          "VERSAO=$versao" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
 
       - uses: actions/upload-artifact@v6
         with:
           name: river-${{ matrix.platform }}
           path: saida/
 
+  # So publica a Release quando cliente e servidor compilaram: assim a "latest" sempre tem o cliente.json
+  publicar:
+    needs: windows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: river-*
+          path: saida
+          merge-multiple: true
+
+      - name: Versao
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then echo "VERSAO=$GITHUB_REF_NAME" >> "$GITHUB_ENV"; else echo "VERSAO=river-b$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"; fi
+          ls -la saida
+
       - name: Publicar
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.VERSAO }}
           name: River Battle ${{ env.VERSAO }}
+          target_commitish: ${{ github.sha }}
           files: saida/*
 
   linux:

@@ -454,7 +454,7 @@ SString CInstallManager::_ChangeToAdmin()
     if (!IsUserAdmin())
     {
         MessageBoxUTF8(
-            NULL, SString("O River Battle precisa de permiss\xC3\xA3o de administrador para concluir a instala\xC3\xA7\xC3\xA3o.\n\nResponda Sim na pr\xC3\xB3xima janela."),
+            NULL, _("O River Battle precisa de permiss\xC3\xA3o de administrador para concluir a instala\xC3\xA7\xC3\xA3o.\n\nResponda Sim na pr\xC3\xB3xima janela."),
             "River Battle", MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
         SetIsBlockingUserProcess();
         ReleaseSingleInstanceMutex();
