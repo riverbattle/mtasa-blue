@@ -10,6 +10,7 @@
  *****************************************************************************/
 
 #include "StdInc.h"
+#include <river.h>
 #include "CProxyComHelpers.h"
 #include "ComPtrValidation.h"
 #include <dwmapi.h>
@@ -327,7 +328,7 @@ HRESULT CProxyDirect3D9::CreateDevice(UINT Adapter, D3DDEVTYPE DeviceType, HWND 
 #ifdef MTA_DEBUG
     SetWindowTextW(hFocusWindow, MbUTF8ToUTF16("MTA: San Andreas [DEBUG]").c_str());
 #else
-    SetWindowTextW(hFocusWindow, MbUTF8ToUTF16("MTA: San Andreas").c_str());
+    SetWindowTextW(hFocusWindow, MbUTF8ToUTF16(RIVER_TITULO_JANELA).c_str());
 #endif
 
     // Set dark titlebar if needed
@@ -1355,7 +1356,7 @@ HRESULT CCore::OnPostCreateDevice(HRESULT hResult, IDirect3D9* pDirect3D, UINT A
 #ifdef MTA_DEBUG
     SetWindowTextW(hFocusWindow, MbUTF8ToUTF16("MTA: San Andreas [DEBUG]").c_str());
 #else
-    SetWindowTextW(hFocusWindow, MbUTF8ToUTF16("MTA: San Andreas").c_str());
+    SetWindowTextW(hFocusWindow, MbUTF8ToUTF16(RIVER_TITULO_JANELA).c_str());
 #endif
 
     // Log graphic card name

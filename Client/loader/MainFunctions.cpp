@@ -9,6 +9,7 @@
  *****************************************************************************/
 
 #include "Wine.h"
+#include <river.h>
 #include "MainFunctions.h"
 #include "Main.h"
 #include "Utils.h"
@@ -1125,7 +1126,7 @@ void HandleDuplicateLaunching()
         if (cmdLineLen > 0)
         {
             // Command line args present, so pass it on
-            HWND hwMTAWindow = FindWindow(NULL, "MTA: San Andreas");
+            HWND hwMTAWindow = FindWindow(NULL, RIVER_TITULO_JANELA);
 #ifdef MTA_DEBUG
             if (!hwMTAWindow)
                 hwMTAWindow = FindWindow(NULL, "MTA: San Andreas [DEBUG]");

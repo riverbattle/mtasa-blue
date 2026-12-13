@@ -59,9 +59,9 @@
 #endif
 
 #ifdef MTA_CLIENT
-    #define MTA_DM_FULL_STRING "MTA:SA Client"
+    #define MTA_DM_FULL_STRING "River Battle"
 #else
-    #define MTA_DM_FULL_STRING "MTA:SA Server"
+    #define MTA_DM_FULL_STRING "River Battle Server"
 #endif
 
 // MTA_MAETRO is defined in premake5.lua
@@ -85,7 +85,7 @@
 
 #elif MTASA_VERSION_TYPE == VERSION_TYPE_UNSTABLE
 
-    #define MTA_DM_BUILDTYPE      "unstable"
+    #define MTA_DM_BUILDTYPE      "river"
     #define MTA_DM_BUILDTAG_SHORT MTA_DM_VERSIONSTRING "-" MTA_DM_BUILDTYPE "-" QUOTE_DEFINE(MTASA_VERSION_BUILD)
     #define MTA_DM_BUILDTAG_LONG  MTA_DM_VERSIONSTRING "-" MTA_DM_BUILDTYPE "-" QUOTE_DEFINE(MTASA_VERSION_BUILD)
 

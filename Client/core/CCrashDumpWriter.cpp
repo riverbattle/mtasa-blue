@@ -10,6 +10,7 @@
  *****************************************************************************/
 
 #include "StdInc.h"
+#include <river.h>
 #include "StackTraceHelpers.h"
 #include <SharedUtil.Misc.h>
 #include <game/CGame.h>
@@ -2598,7 +2599,7 @@ void CCrashDumpWriter::DumpMiniDump(_EXCEPTION_POINTERS* pException, CExceptionI
 
     HWND hGTAWindow = FindWindowW(L"Grand theft auto San Andreas", nullptr);
     if (hGTAWindow == nullptr)
-        hGTAWindow = FindWindowW(nullptr, L"MTA: San Andreas");
+        hGTAWindow = FindWindowW(nullptr, RIVER_TITULO_JANELAW);
     if (hGTAWindow != nullptr && IsWindow(hGTAWindow))
     {
         ShowWindowAsync(hGTAWindow, SW_MINIMIZE);

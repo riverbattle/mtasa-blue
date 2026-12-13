@@ -12,3 +12,7 @@
 
 // Validade do arquivo acima, em segundos
 #define RIVER_VALIDADE_TOKEN 300
+
+// Titulo da janela do jogo (usado tambem para achar a janela quando o jogo ja esta aberto)
+#define RIVER_TITULO_JANELA  "River Battle"
+#define RIVER_TITULO_JANELAW L"River Battle"
