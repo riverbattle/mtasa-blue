@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # River Battle: so le o servidor do painel e resume o que existe. Nao altera nada e nao mostra senha.
-vol="${1:-/var/lib/pterodactyl/volumes/db8a9ac7-07ad-4ad5-8d31-fa457fe2dbde}"
+vol="${1:-$(dirname "$(dirname "$(ls -d /var/lib/pterodactyl/volumes/*/mods/deathmatch 2>/dev/null | head -1)")")}"
 dm="$vol/mods/deathmatch"
 res="$dm/resources"
 [ -d "$res" ] || { echo "nao achei $res"; exit 1; }
