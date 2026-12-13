@@ -1,0 +1,1003 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use tauri::{Emitter, Manager};
+
+// Endereço do site. O IP do servidor, o pacote do cliente, a lista de programas proibidos
+// e a versão mínima vêm de /api/launcher/config, então mudam pelo site sem gerar launcher novo.
+const SITE: &str = "https://jogueriver.pro";
+const ENDERECO_RESERVA: &str = "144.225.189.145:22958";
+const VERSAO: &str = env!("CARGO_PKG_VERSION");
+// O cliente do River é um fork do MTA e mantém o nome do executável original por dentro.
+const EXE_CLIENTE: &str = "River Battle.exe";
+const EXE_CLIENTE_ANTIGO: &str = "Multi Theft Auto.exe";
+const ARQUIVO_TOKEN: &str = "river.token";
+const EXE_LAUNCHER: &str = "River Launcher.exe";
+// Anticheat: vem junto do launcher (o jogador baixa só o launcher). O launcher baixa o RiverAC.exe
+// desta release, confere o hash, abre junto do jogo e vigia. Se o anticheat cair, o jogo cai.
+const MANIFESTO_AC: &str = "https://github.com/riverbattle/mtasa-blue/releases/download/anticheat/ac.json";
+const EXE_AC: &str = "RiverAC.exe";
+const CONFIG_AC: &str = "ac.json";
+// Versão do MTA em que o cliente do River se baseia: é o nome da chave dele no registro do Windows.
+const VERSAO_MTA: &str = "1.7";
+const CHAVE_MTA: &str = "SOFTWARE\\Multi Theft Auto: San Andreas All";
+// O pacote do cliente só é aceito destes endereços.
+const ORIGENS_CLIENTE: [&str; 2] = ["https://github.com/", "https://jogueriver.pro/"];
+// Usado quando o site ainda não informa onde está o pacote do cliente.
+// Aplicativo "River Battle" no Discord (o mesmo do login do site), usado na atividade do perfil
+const DISCORD_APP: &str = "1563395672923705424";
+const DISCORD_IMAGEM: &str = "https://jogueriver.pro/img/favicon-180.png";
+// Onde o fluxo do GitHub publica cada versão nova do launcher (Release fixa "launcher" do fork).
+const MANIFESTO_LAUNCHER: &str = "https://github.com/riverbattle/mtasa-blue/releases/download/launcher/launcher.json";
+// Configurações do jogo que o launcher edita (arquivo MTA/config/coreconfig.xml do cliente)
+const CHAVES_JOGO: [&str; 10] = [
+    "nick", "fps_limit", "mastervolume", "sfxvolume", "radiovolume", "mtavolume", "voicevolume", "display_windowed", "display_fullscreen_style", "fov",
+];
+const MANIFESTO_PADRAO: &str = "https://github.com/riverbattle/mtasa-blue/releases/latest/download/cliente.json";
+
+#[derive(Default, Serialize, Deserialize, Clone)]
+struct Dados {
+    token: Option<String>,
+    cliente: Option<String>,
+    // Endereço de teste (ex.: 127.0.0.1:22003). Vazio = servidor oficial.
+    endereco: Option<String>,
+}
+
+#[derive(Deserialize, Clone)]
+struct Manifesto {
+    versao: String,
+    url: String,
+    sha256: String,
+    tamanho: u64,
+}
+
+struct Estado {
+    http: reqwest::Client,
+    http_download: reqwest::Client,
+    base: PathBuf,
+    dados: Mutex<Dados>,
+    proibidos: Mutex<Vec<String>>,
+    manifesto: Mutex<Option<String>>,
+    baixando: AtomicBool,
+    presenca: Mutex<std::sync::mpsc::Sender<(String, String)>>,
+    // Processo do anticheat aberto junto do jogo. Guardado pra vigiar e fechar quando o jogo fecha.
+    anticheat: Mutex<Option<std::process::Child>>,
+}
+
+impl Estado {
+    fn ler(&self) -> Dados {
+        self.dados.lock().unwrap().clone()
+    }
+    fn gravar(&self, muda: impl FnOnce(&mut Dados)) {
+        let mut d = self.dados.lock().unwrap();
+        muda(&mut d);
+        if let Ok(txt) = serde_json::to_string_pretty(&*d) {
+            let _ = std::fs::write(self.base.join("launcher.json"), txt);
+        }
+    }
+    fn pasta_launcher(&self) -> PathBuf {
+        self.base.join("launcher")
+    }
+    // Instalado = rodando da pasta própria, ou de uma instalação feita pelo instalador comum
+    fn instalado(&self) -> bool {
+        if cfg!(debug_assertions) {
+            return true;
+        }
+        let Ok(exe) = std::env::current_exe() else { return true };
+        let Some(pasta) = exe.parent() else { return true };
+        let aqui = pasta.to_string_lossy().to_lowercase();
+        let alvo = self.pasta_launcher().to_string_lossy().to_lowercase();
+        aqui.trim_end_matches('\\') == alvo.trim_end_matches('\\') || pasta.join("uninstall.exe").is_file()
+    }
+    fn pasta_cliente(&self) -> PathBuf {
+        self.base.join("cliente")
+    }
+    // O executável do jogo: o nome novo, ou o antigo enquanto o pacote instalado ainda for de antes da troca
+    fn exe_cliente(&self) -> PathBuf {
+        let novo = self.pasta_cliente().join(EXE_CLIENTE);
+        if novo.is_file() {
+            novo
+        } else {
+            self.pasta_cliente().join(EXE_CLIENTE_ANTIGO)
+        }
+    }
+    fn cliente_instalado(&self) -> Option<String> {
+        if self.exe_cliente().is_file() {
+            self.ler().cliente
+        } else {
+            None
+        }
+    }
+}
+
+// Atividade no perfil do Discord ("Jogando River Battle"). Roda numa thread própria e
+// tenta reconectar a cada atualização, então funciona mesmo se o Discord abrir depois.
+fn iniciar_presenca() -> std::sync::mpsc::Sender<(String, String)> {
+    use discord_rich_presence::{activity, DiscordIpc, DiscordIpcClient};
+    let (envia, recebe) = std::sync::mpsc::channel::<(String, String)>();
+    std::thread::spawn(move || {
+        let inicio = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        let mut cliente: Option<DiscordIpcClient> = None;
+        while let Ok((detalhes, situacao)) = recebe.recv() {
+            if cliente.is_none() {
+                if let Ok(mut novo) = DiscordIpcClient::new(DISCORD_APP) {
+                    if novo.connect().is_ok() {
+                        cliente = Some(novo);
+                    }
+                }
+            }
+            let Some(c) = cliente.as_mut() else { continue };
+            let mut atividade = activity::Activity::new()
+                .details(&detalhes)
+                .assets(activity::Assets::new().large_image(DISCORD_IMAGEM).large_text("River Battle"))
+                .timestamps(activity::Timestamps::new().start(inicio))
+                .buttons(vec![activity::Button::new("Jogar River Battle", "https://jogueriver.pro")]);
+            if !situacao.is_empty() {
+                atividade = atividade.state(&situacao);
+            }
+            if c.set_activity(atividade).is_err() {
+                let _ = c.close();
+                cliente = None;
+            }
+        }
+    });
+    envia
+}
+
+#[tauri::command]
+fn presenca(estado: tauri::State<'_, Estado>, detalhes: String, situacao: String) {
+    let corta = |t: String| t.chars().take(100).collect::<String>();
+    let _ = estado.presenca.lock().unwrap().send((corta(detalhes), corta(situacao)));
+}
+
+async fn pedir(estado: &Estado, post: bool, caminho: &str, corpo: Value) -> Result<(u16, Value), String> {
+    let url = format!("{SITE}{caminho}");
+    let req = if post { estado.http.post(url).json(&corpo) } else { estado.http.get(url) };
+    let resp = req.send().await.map_err(|_| "Sem conexão com o River Battle".to_string())?;
+    let status = resp.status().as_u16();
+    let valor = resp.json::<Value>().await.unwrap_or(Value::Null);
+    Ok((status, valor))
+}
+
+fn versao_maior(a: &str, b: &str) -> bool {
+    let numeros = |v: &str| v.split('.').map(|p| p.parse::<u32>().unwrap_or(0)).collect::<Vec<u32>>();
+    let (x, y) = (numeros(a), numeros(b));
+    for i in 0..3 {
+        let (p, q) = (x.get(i).copied().unwrap_or(0), y.get(i).copied().unwrap_or(0));
+        if p != q {
+            return p > q;
+        }
+    }
+    false
+}
+
+fn valor_valido(chave: &str, valor: &str) -> bool {
+    let inteiro = |min: i64, max: i64| valor.parse::<i64>().map(|n| n >= min && n <= max).unwrap_or(false);
+    match chave {
+        "nick" => (1..=22).contains(&valor.len()) && valor.chars().all(|c| c.is_ascii_graphic() && !matches!(c, '<' | '>' | '&' | '"' | '\'')),
+        "fps_limit" => valor == "0" || inteiro(25, 1000),
+        "mastervolume" | "sfxvolume" | "radiovolume" | "mtavolume" | "voicevolume" => valor.parse::<f32>().map(|n| (0.0..=1.0).contains(&n)).unwrap_or(false),
+        "display_windowed" => inteiro(0, 1),
+        "display_fullscreen_style" => inteiro(0, 3),
+        "fov" => inteiro(70, 100),
+        _ => false,
+    }
+}
+
+// Lê o valor de <chave> dentro de <settings>
+fn ler_no(xml: &str, chave: &str) -> Option<String> {
+    let ini = xml.find("<settings>")?;
+    let fim = ini + xml[ini..].find("</settings>")?;
+    let regiao = &xml[ini..fim];
+    let abre = format!("<{chave}>");
+    let a = regiao.find(&abre)? + abre.len();
+    let f = regiao[a..].find(&format!("</{chave}>"))?;
+    Some(regiao[a..a + f].trim().to_string())
+}
+
+// Grava <chave>valor</chave> dentro de <settings>, criando o que faltar
+fn gravar_no(xml: &mut String, chave: &str, valor: &str) {
+    if !xml.contains("<settings>") || !xml.contains("</settings>") {
+        *xml = "<mainconfig>\n    <settings>\n    </settings>\n</mainconfig>\n".to_string();
+    }
+    let ini = xml.find("<settings>").unwrap_or(0);
+    let fim = ini + xml[ini..].find("</settings>").unwrap_or(0);
+    let novo = format!("<{chave}>{valor}</{chave}>");
+    let (abre, fecha) = (format!("<{chave}>"), format!("</{chave}>"));
+    if let Some(a) = xml[ini..fim].find(&abre) {
+        let a = ini + a;
+        if let Some(f) = xml[a..fim].find(&fecha) {
+            xml.replace_range(a..a + f + fecha.len(), &novo);
+            return;
+        }
+    }
+    for vazio in [format!("<{chave} />"), format!("<{chave}/>")] {
+        if let Some(a) = xml[ini..fim].find(&vazio) {
+            xml.replace_range(ini + a..ini + a + vazio.len(), &novo);
+            return;
+        }
+    }
+    xml.insert_str(fim, &format!("    {novo}\n    "));
+}
+
+fn endereco_valido(e: &str) -> bool {
+    !e.is_empty() && e.len() <= 80 && e.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '-'))
+}
+
+fn erro_de(valor: &Value, padrao: &str) -> String {
+    valor.get("erro").and_then(|e| e.as_str()).unwrap_or(padrao).to_string()
+}
+
+#[cfg(windows)]
+fn pasta_gta() -> Option<String> {
+    use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY};
+    use winreg::RegKey;
+    let chave = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey_with_flags("SOFTWARE\\Multi Theft Auto: San Andreas All\\Common", KEY_READ | KEY_WOW64_32KEY)
+        .ok()?;
+    let pasta = chave.get_value::<String, _>("GTA:SA Path").ok()?;
+    Path::new(&pasta).join("gta_sa.exe").is_file().then_some(pasta)
+}
+
+#[cfg(not(windows))]
+fn pasta_gta() -> Option<String> {
+    None
+}
+
+// O cliente (como o MTA original) só abre se achar no registro a pasta em que foi instalado,
+// e precisa poder gravar na chave dele e em ProgramData. O instalador oficial do MTA faz isso;
+// aqui quem faz é o launcher, uma vez, com permissão de administrador.
+#[cfg(windows)]
+fn sistema_pronto(cliente: &Path) -> bool {
+    use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY};
+    use winreg::RegKey;
+    let Ok(chave) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(format!("{CHAVE_MTA}\\{VERSAO_MTA}"), KEY_READ | KEY_WOW64_32KEY) else {
+        return false;
+    };
+    let Ok(gravado) = chave.get_value::<String, _>("Last Install Location") else { return false };
+    // Marca de que o serviço do anticheat já foi instalado por este launcher
+    if chave.get_value::<String, _>("River Preparado").map(|v| v != "2").unwrap_or(true) {
+        return false;
+    }
+    let dados = std::env::var("ProgramData").map(|p| Path::new(&p).join("MTA San Andreas All").join(VERSAO_MTA).is_dir()).unwrap_or(false);
+    dados && gravado.trim_end_matches('\\').eq_ignore_ascii_case(cliente.to_string_lossy().trim_end_matches('\\'))
+}
+
+#[cfg(not(windows))]
+fn sistema_pronto(_cliente: &Path) -> bool {
+    true
+}
+
+#[cfg(windows)]
+fn preparar_sistema(base: &Path, cliente: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let aspas = |p: &Path| p.to_string_lossy().replace('\'', "''");
+    let script = format!(
+        r#"$ErrorActionPreference = 'Stop'
+$cliente = '{cliente}'
+$raiz = 'HKLM:\SOFTWARE\WOW6432Node\Multi Theft Auto: San Andreas All'
+foreach ($k in $raiz, "$raiz\Common", "$raiz\{versao}") {{ if (-not (Test-Path $k)) {{ New-Item -Path $k -Force | Out-Null }} }}
+Set-ItemProperty -Path "$raiz\{versao}" -Name 'Last Install Location' -Value $cliente
+$usuarios = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-545')
+$acl = Get-Acl $raiz
+$acl.AddAccessRule((New-Object System.Security.AccessControl.RegistryAccessRule($usuarios, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+Set-Acl -Path $raiz -AclObject $acl
+$dados = Join-Path $env:ProgramData 'MTA San Andreas All'
+foreach ($p in 'Common', '{versao}') {{ New-Item -ItemType Directory -Force (Join-Path $dados $p) | Out-Null }}
+& icacls.exe $dados /grant '*S-1-5-32-545:(OI)(CI)M' /T /C | Out-Null
+$exe = Join-Path $cliente 'River Battle.exe'
+if (-not (Test-Path $exe)) {{ $exe = Join-Path $cliente 'Multi Theft Auto.exe' }}
+if (Test-Path $exe) {{ Start-Process -FilePath $exe -ArgumentList '/nolaunch /kdinstall' -WorkingDirectory $cliente -Wait }}
+Set-ItemProperty -Path "$raiz\{versao}" -Name 'River Preparado' -Value '2'
+"#,
+        cliente = aspas(cliente),
+        versao = VERSAO_MTA
+    );
+    let arquivo = base.join("preparar.ps1");
+    // Com BOM, para o PowerShell do Windows ler direito pastas de usuário com acento
+    let mut conteudo = vec![0xEF, 0xBB, 0xBF];
+    conteudo.extend_from_slice(script.as_bytes());
+    std::fs::write(&arquivo, conteudo).map_err(|_| "Não consegui preparar a instalação do jogo".to_string())?;
+
+    let comando = format!(
+        "$p = Start-Process -FilePath powershell.exe -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File \"{}\"'; exit $p.ExitCode",
+        aspas(&arquivo)
+    );
+    let saida = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command", &comando])
+        .creation_flags(0x0800_0000)
+        .status();
+    let _ = std::fs::remove_file(&arquivo);
+    match saida {
+        Ok(s) if s.success() && sistema_pronto(cliente) => Ok(()),
+        _ => Err("O Windows precisa da sua permissão para registrar o jogo. Clique em Jogar de novo e responda Sim".into()),
+    }
+}
+
+#[cfg(not(windows))]
+fn preparar_sistema(_base: &Path, _cliente: &Path) -> Result<(), String> {
+    Ok(())
+}
+
+fn processos() -> Vec<String> {
+    let mut sistema = sysinfo::System::new();
+    sistema.refresh_processes();
+    sistema.processes().values().map(|p| p.name().to_lowercase()).collect()
+}
+
+// O jogo do River cria a marca "RiverBattleJogando" enquanto roda. So o cliente do River a cria,
+// entao isso nao confunde com o MTA comum (que usa os mesmos nomes de processo).
+#[cfg(windows)]
+fn jogo_river_aberto() -> bool {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenMutexW(acesso: u32, herdar: i32, nome: *const u16) -> *mut core::ffi::c_void;
+        fn CloseHandle(h: *mut core::ffi::c_void) -> i32;
+    }
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    let nome: Vec<u16> = "RiverBattleJogando\0".encode_utf16().collect();
+    unsafe {
+        let h = OpenMutexW(SYNCHRONIZE, 0, nome.as_ptr());
+        if h.is_null() {
+            false
+        } else {
+            CloseHandle(h);
+            true
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn jogo_river_aberto() -> bool {
+    false
+}
+
+fn jogo_aberto() -> bool {
+    jogo_river_aberto()
+}
+
+// Comando pro front-end perguntar, de forma leve, se o jogo ainda esta aberto (le o mutex do cliente).
+#[tauri::command]
+fn jogo_esta_aberto() -> bool {
+    jogo_river_aberto()
+}
+
+async fn buscar_manifesto(estado: &Estado) -> Result<Manifesto, String> {
+    let url = estado.manifesto.lock().unwrap().clone().ok_or_else(|| "O jogo ainda não foi liberado para download".to_string())?;
+    let resp = estado.http.get(url).send().await.map_err(|_| "Sem conexão para conferir o jogo".to_string())?;
+    if !resp.status().is_success() {
+        return Err("Não achei o pacote do jogo".into());
+    }
+    let m = resp.json::<Manifesto>().await.map_err(|_| "O pacote do jogo veio com dados inválidos".to_string())?;
+    let origem_ok = ORIGENS_CLIENTE.iter().any(|o| m.url.starts_with(o));
+    let hash_ok = m.sha256.len() == 64 && m.sha256.chars().all(|c| c.is_ascii_hexdigit());
+    let versao_ok = !m.versao.is_empty() && m.versao.len() <= 40 && m.versao.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    if !origem_ok || !hash_ok || !versao_ok || m.tamanho == 0 {
+        return Err("O pacote do jogo veio com dados inválidos".into());
+    }
+    Ok(m)
+}
+
+fn extrair(zip: &Path, destino: &Path) -> Result<(), String> {
+    let falha = |_| "Não consegui instalar os arquivos do jogo".to_string();
+    let arquivo = std::fs::File::open(zip).map_err(falha)?;
+    let mut pacote = zip::ZipArchive::new(arquivo).map_err(|_| "O pacote do jogo está corrompido".to_string())?;
+    for i in 0..pacote.len() {
+        let mut item = pacote.by_index(i).map_err(|_| "O pacote do jogo está corrompido".to_string())?;
+        // enclosed_name recusa caminhos que tentam sair da pasta de destino
+        let Some(relativo) = item.enclosed_name() else { continue };
+        let alvo = destino.join(relativo);
+        if item.is_dir() {
+            std::fs::create_dir_all(&alvo).map_err(falha)?;
+            continue;
+        }
+        if let Some(pai) = alvo.parent() {
+            std::fs::create_dir_all(pai).map_err(falha)?;
+        }
+        let mut saida = std::fs::File::create(&alvo).map_err(falha)?;
+        std::io::copy(&mut item, &mut saida).map_err(falha)?;
+    }
+    Ok(())
+}
+
+async fn baixar_e_instalar(app: &tauri::AppHandle, estado: &Estado) -> Result<String, String> {
+    let m = buscar_manifesto(estado).await?;
+    if jogo_aberto() {
+        return Err("Feche o jogo antes de atualizar".into());
+    }
+    let parcial = estado.base.join("cliente.zip.parcial");
+    let mut resp = estado.http_download.get(&m.url).send().await.map_err(|_| "Sem conexão para baixar o jogo".to_string())?;
+    if !resp.status().is_success() {
+        return Err("O download do jogo não está disponível agora".into());
+    }
+    let mut saida = std::fs::File::create(&parcial).map_err(|_| "Não consegui gravar na pasta do launcher".to_string())?;
+    let mut hash = Sha256::new();
+    let (mut baixado, mut ultimo) = (0u64, Instant::now());
+    loop {
+        let pedaco = resp.chunk().await.map_err(|_| "O download foi interrompido, tente de novo".to_string())?;
+        let Some(pedaco) = pedaco else { break };
+        saida.write_all(&pedaco).map_err(|_| "Sem espaço em disco para baixar o jogo".to_string())?;
+        hash.update(&pedaco);
+        baixado += pedaco.len() as u64;
+        if baixado > m.tamanho {
+            break;
+        }
+        if ultimo.elapsed() >= Duration::from_millis(250) {
+            ultimo = Instant::now();
+            let _ = app.emit("cliente-progresso", json!({ "fase": "baixando", "baixado": baixado, "total": m.tamanho }));
+        }
+    }
+    drop(saida);
+    let conferido: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if baixado != m.tamanho || conferido != m.sha256.to_lowercase() {
+        let _ = std::fs::remove_file(&parcial);
+        return Err("O arquivo baixado não confere, tente de novo".into());
+    }
+
+    let _ = app.emit("cliente-progresso", json!({ "fase": "instalando", "baixado": baixado, "total": m.tamanho }));
+    let destino = estado.pasta_cliente();
+    let zip = parcial.clone();
+    // Extrai por cima da pasta atual: mantém as configurações e o cache de arquivos do jogador
+    tauri::async_runtime::spawn_blocking(move || extrair(&zip, &destino))
+        .await
+        .map_err(|_| "Não consegui instalar os arquivos do jogo".to_string())??;
+    let _ = std::fs::remove_file(&parcial);
+    if !estado.exe_cliente().is_file() {
+        return Err("O pacote do jogo veio incompleto".into());
+    }
+    // As telas agora vêm num arquivo único: a pasta solta de um pacote anterior sai, senão ela teria preferência
+    let river = estado.pasta_cliente().join("MTA").join("river");
+    if river.join("telas.riv").is_file() {
+        let _ = std::fs::remove_dir_all(river.join("esc"));
+    }
+    // Depois da troca de nome do executável, o antigo que sobrou de um pacote anterior é apagado
+    if estado.pasta_cliente().join(EXE_CLIENTE).is_file() {
+        let _ = std::fs::remove_file(estado.pasta_cliente().join(EXE_CLIENTE_ANTIGO));
+    }
+    let versao = m.versao.clone();
+    estado.gravar(|d| d.cliente = Some(versao));
+    Ok(m.versao)
+}
+
+#[tauri::command]
+fn estado_inicial(estado: tauri::State<'_, Estado>) -> Value {
+    json!({
+        "versao": VERSAO,
+        "cliente": estado.cliente_instalado(),
+        "pastaCliente": estado.pasta_cliente().to_string_lossy(),
+        "gta": pasta_gta(),
+        "logado": estado.ler().token.is_some(),
+        "enderecoTeste": estado.ler().endereco,
+        "instalado": estado.instalado(),
+        "pastaLauncher": estado.pasta_launcher().to_string_lossy(),
+    })
+}
+
+#[tauri::command]
+async fn config_site(estado: tauri::State<'_, Estado>) -> Result<Value, String> {
+    let (status, mut valor) = pedir(&estado, false, "/api/launcher/config", Value::Null).await?;
+    // Site sem as rotas do launcher: responde 404 ou devolve a página do site no lugar do JSON
+    let sem_rotas = status == 404 || (status == 200 && valor.get("endereco").is_none());
+    if sem_rotas {
+        // Funciona sem login, só para baixar e abrir o jogo
+        valor = json!({ "semRotas": true, "online": 0, "endereco": ENDERECO_RESERVA, "manutencao": false, "aviso": "", "versaoMinima": "0.0.0" });
+    } else if status != 200 {
+        return Err(erro_de(&valor, "O site não respondeu"));
+    }
+    if let Some(lista) = valor.get("processos").and_then(|p| p.as_array()) {
+        let nomes = lista.iter().filter_map(|n| n.as_str()).map(|n| n.to_lowercase()).filter(|n| n.len() >= 3).collect();
+        *estado.proibidos.lock().unwrap() = nomes;
+    }
+    let manifesto = valor
+        .get("cliente")
+        .and_then(|c| c.as_str())
+        .filter(|u| ORIGENS_CLIENTE.iter().any(|o| u.starts_with(o)))
+        .map(|u| u.to_string())
+        .or_else(|| Some(MANIFESTO_PADRAO.to_string()));
+    *estado.manifesto.lock().unwrap() = manifesto.clone();
+
+    // Junta a versão publicada do cliente, para a tela saber se precisa baixar ou atualizar
+    let remoto = if manifesto.is_some() { buscar_manifesto(&estado).await.ok() } else { None };
+    if let Some(obj) = valor.as_object_mut() {
+        obj.insert("clienteVersao".into(), json!(remoto.as_ref().map(|m| m.versao.clone())));
+        obj.insert("clienteTamanho".into(), json!(remoto.as_ref().map(|m| m.tamanho)));
+    }
+    Ok(valor)
+}
+
+#[tauri::command]
+async fn cliente_atualizar(app: tauri::AppHandle, estado: tauri::State<'_, Estado>) -> Result<String, String> {
+    if estado.baixando.swap(true, Ordering::SeqCst) {
+        return Err("O download já está em andamento".into());
+    }
+    let resultado = baixar_e_instalar(&app, &estado).await;
+    estado.baixando.store(false, Ordering::SeqCst);
+    resultado
+}
+
+#[tauri::command]
+async fn entrar(estado: tauri::State<'_, Estado>) -> Result<Value, String> {
+    let (status, valor) = pedir(&estado, true, "/api/launcher/iniciar", json!({ "versao": VERSAO })).await?;
+    if status != 200 {
+        return Err(erro_de(&valor, "Não consegui começar o login"));
+    }
+    let codigo = valor.get("codigo").and_then(|c| c.as_str()).unwrap_or("");
+    if codigo.is_empty() || !codigo.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("Não consegui começar o login".into());
+    }
+    let _ = open::that(format!("{SITE}/launcher/vincular?c={codigo}"));
+    Ok(valor)
+}
+
+#[tauri::command]
+async fn conferir_entrada(estado: tauri::State<'_, Estado>, segredo: String) -> Result<Value, String> {
+    let (status, valor) = pedir(&estado, true, "/api/launcher/token", json!({ "segredo": segredo })).await?;
+    if status == 202 {
+        return Ok(json!({ "pendente": true }));
+    }
+    if status != 200 {
+        return Err(erro_de(&valor, "O login expirou, tente de novo"));
+    }
+    match valor.get("token").and_then(|t| t.as_str()) {
+        Some(token) => {
+            let token = token.to_string();
+            estado.gravar(|d| d.token = Some(token));
+            Ok(json!({ "ok": true, "conta": valor.get("conta") }))
+        }
+        None => Err("O login expirou, tente de novo".into()),
+    }
+}
+
+#[tauri::command]
+async fn pulso(estado: tauri::State<'_, Estado>) -> Result<Value, String> {
+    let rodando = processos();
+    let jogando = jogo_river_aberto();
+    let Some(token) = estado.ler().token else {
+        return Ok(json!({ "deslogado": true, "jogando": jogando }));
+    };
+    let proibidos = estado.proibidos.lock().unwrap().clone();
+    let mut achados: Vec<String> = rodando
+        .iter()
+        .filter(|p| proibidos.iter().any(|b| p.contains(b.as_str())))
+        .cloned()
+        .collect();
+    achados.sort();
+    achados.dedup();
+    achados.truncate(10);
+
+    let corpo = json!({ "token": token, "versao": VERSAO, "cliente": estado.cliente_instalado(), "jogando": jogando, "achados": achados });
+    let (status, mut valor) = pedir(&estado, true, "/api/launcher/pulso", corpo).await?;
+    if status == 401 {
+        estado.gravar(|d| d.token = None);
+        return Ok(json!({ "deslogado": true, "jogando": jogando }));
+    }
+    if status != 200 {
+        return Err(erro_de(&valor, "O site não respondeu"));
+    }
+    if let Some(obj) = valor.as_object_mut() {
+        obj.insert("jogando".into(), json!(jogando));
+    }
+    Ok(valor)
+}
+
+#[tauri::command]
+async fn conferir_senha(estado: tauri::State<'_, Estado>, senha: String) -> Result<bool, String> {
+    let Some(token) = estado.ler().token else { return Err("Entre com o Discord primeiro".into()); };
+    let (status, valor) = pedir(&estado, true, "/api/launcher/senha", json!({ "token": token, "senha": senha })).await?;
+    if status != 200 { return Err(erro_de(&valor, "Não consegui conferir a senha")); }
+    Ok(valor.get("ok").and_then(|v| v.as_bool()).unwrap_or(false))
+}
+
+#[tauri::command]
+async fn manutencao(estado: tauri::State<'_, Estado>, ligar: bool) -> Result<Value, String> {
+    let Some(token) = estado.ler().token else { return Err("Entre com o Discord primeiro".into()); };
+    let (status, valor) = pedir(&estado, true, "/api/launcher/manutencao", json!({ "token": token, "ligar": ligar })).await?;
+    if status == 403 { return Err("Só a administração pode fazer isso".into()); }
+    if status != 200 { return Err(erro_de(&valor, "Não consegui falar com o site")); }
+    Ok(valor)
+}
+
+#[tauri::command]
+async fn sair_conta(estado: tauri::State<'_, Estado>) -> Result<(), String> {
+    if let Some(token) = estado.ler().token {
+        let _ = pedir(&estado, true, "/api/launcher/sair", json!({ "token": token })).await;
+    }
+    estado.gravar(|d| d.token = None);
+    Ok(())
+}
+
+// Baixa/atualiza o RiverAC.exe na pasta do launcher. O jogador baixa so o launcher; o anticheat
+// vem por aqui, automatico. Best-effort: se a rede falhar, o jogo ainda abre (o anticheat e
+// cobranca extra, nao pode impedir alguem de jogar por um problema de download).
+#[tauri::command]
+async fn anticheat_preparar(estado: tauri::State<'_, Estado>) -> Result<bool, String> {
+    let pasta = estado.pasta_launcher();
+    let destino = pasta.join(EXE_AC);
+
+    let Ok(resp) = estado.http.get(MANIFESTO_AC).send().await else { return Ok(false) };
+    if !resp.status().is_success() {
+        return Ok(false);
+    }
+    let Ok(m) = resp.json::<Manifesto>().await else { return Ok(false) };
+    let confiavel = ORIGENS_CLIENTE.iter().any(|o| m.url.starts_with(o)) && m.sha256.len() == 64 && m.tamanho > 0 && m.tamanho < 60_000_000;
+    if !confiavel {
+        return Ok(false);
+    }
+    // Ja tenho o certo em disco? Confere o hash antes de baixar de novo.
+    if destino.is_file() {
+        if let Ok(bytes) = std::fs::read(&destino) {
+            let atual: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+            if atual == m.sha256.to_lowercase() {
+                return Ok(true);
+            }
+        }
+    }
+    let Ok(resp) = estado.http_download.get(&m.url).send().await else { return Ok(false) };
+    if !resp.status().is_success() {
+        return Ok(false);
+    }
+    let Ok(dados) = resp.bytes().await else { return Ok(false) };
+    let conferido: String = Sha256::digest(&dados).iter().map(|b| format!("{b:02x}")).collect();
+    if dados.len() as u64 != m.tamanho || conferido != m.sha256.to_lowercase() {
+        return Ok(false);
+    }
+    let _ = std::fs::create_dir_all(&pasta);
+    if std::fs::write(&destino, &dados).is_err() {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+// Abre o anticheat junto do jogo, dizendo a ele pra onde reportar (o site) e com qual token (a
+// sessao do jogador). Guarda o processo pra vigiar. Sem o RiverAC.exe, segue sem ele.
+fn abrir_anticheat(estado: &Estado) {
+    let pasta = estado.pasta_launcher();
+    let exe = pasta.join(EXE_AC);
+    if !exe.is_file() {
+        return;
+    }
+    let token = estado.ler().token.unwrap_or_default();
+    let token = token.replace('\\', "").replace('"', "");
+    // Config que o RiverAC le ao abrir.
+    let cfg = format!("{{\n  \"site_url\": \"{SITE}\",\n  \"token\": \"{token}\",\n  \"log_file\": \"RiverAC.log\"\n}}\n");
+    let _ = std::fs::write(pasta.join(CONFIG_AC), cfg);
+    // Fecha um anticheat que tenha sobrado de uma sessao anterior.
+    if let Some(mut velho) = estado.anticheat.lock().unwrap().take() {
+        let _ = velho.kill();
+    }
+    if let Ok(filho) = std::process::Command::new(&exe).arg("--config").arg(pasta.join(CONFIG_AC)).current_dir(&pasta).spawn() {
+        *estado.anticheat.lock().unwrap() = Some(filho);
+    }
+}
+
+// Mata o jogo a forca (pelos dois nomes possiveis do executavel).
+#[cfg(windows)]
+fn matar_jogo() {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    for nome in [EXE_CLIENTE, EXE_CLIENTE_ANTIGO] {
+        let _ = std::process::Command::new("taskkill").args(["/F", "/IM", nome]).creation_flags(CREATE_NO_WINDOW).output();
+    }
+}
+#[cfg(not(windows))]
+fn matar_jogo() {}
+
+// true = anticheat de pe, ou nao ha anticheat em uso nesta sessao. false = estava aberto e caiu.
+#[tauri::command]
+fn anticheat_vivo(estado: tauri::State<'_, Estado>) -> bool {
+    let mut guard = estado.anticheat.lock().unwrap();
+    match guard.as_mut() {
+        None => true,
+        Some(filho) => match filho.try_wait() {
+            Ok(Some(_)) => {
+                *guard = None;
+                false
+            }
+            Ok(None) => true,
+            Err(_) => true,
+        },
+    }
+}
+
+// Fechar o anticheat = cair do servidor: fecha o jogo a forca e esquece o anticheat.
+#[tauri::command]
+fn fechar_jogo(estado: tauri::State<'_, Estado>) {
+    if let Some(mut filho) = estado.anticheat.lock().unwrap().take() {
+        let _ = filho.kill();
+    }
+    matar_jogo();
+}
+
+// Para o anticheat sem mexer no jogo (usado quando o jogo fecha normalmente).
+#[tauri::command]
+fn anticheat_parar(estado: tauri::State<'_, Estado>) {
+    if let Some(mut filho) = estado.anticheat.lock().unwrap().take() {
+        let _ = filho.kill();
+    }
+}
+
+#[tauri::command]
+fn jogar(estado: tauri::State<'_, Estado>, endereco: Option<String>, senha: Option<String>) -> Result<(), String> {
+    let teste = estado.ler().endereco.filter(|e| endereco_valido(e));
+    let endereco = teste
+        .or(endereco.filter(|e| endereco_valido(e)))
+        .unwrap_or_else(|| ENDERECO_RESERVA.to_string());
+
+    let pasta = estado.pasta_cliente();
+    let exe = estado.exe_cliente();
+    if !exe.is_file() {
+        return Err("O jogo ainda não foi baixado".into());
+    }
+    // O cliente só abre se achar este arquivo gravado há poucos minutos
+    let marca = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let senha = senha.unwrap_or_default();
+    let senha = senha.trim();
+    let conteudo = if senha.is_empty() { format!("{marca:x}") } else { format!("{marca:x}\n{senha}") };
+    std::fs::write(pasta.join(ARQUIVO_TOKEN), conteudo).map_err(|_| "Não consegui preparar o jogo para abrir".to_string())?;
+    // Registro do Windows e serviço do anticheat: uma vez só, com um único pedido de permissão
+    if !sistema_pronto(&pasta) {
+        preparar_sistema(&estado.base, &pasta)?;
+    }
+
+    std::process::Command::new(&exe)
+        .arg(format!("mtasa://{endereco}"))
+        .current_dir(&pasta)
+        .spawn()
+        .map_err(|_| "Não consegui abrir o jogo".to_string())?;
+    // Abre o anticheat junto. Se o RiverAC.exe nao estiver baixado, o jogo abre sem ele.
+    abrir_anticheat(&estado);
+    Ok(())
+}
+
+#[tauri::command]
+fn erro_do_jogo(estado: tauri::State<'_, Estado>) -> Option<String> {
+    let arq = estado.pasta_cliente().join("river-erro.txt");
+    let texto = std::fs::read_to_string(&arq).ok()?;
+    let _ = std::fs::remove_file(&arq);
+    let t = texto.trim();
+    if t.is_empty() { return None; }
+    let baixo = t.to_lowercase();
+    Some(if baixo.contains("password") {
+        "Não consegui entrar no servidor. Tente de novo em instantes".into()
+    } else if baixo.contains("banned") {
+        "Você está banido deste servidor".into()
+    } else if baixo.contains("version") {
+        "Seu jogo está desatualizado. Clique em Atualizar o jogo".into()
+    } else {
+        "Não consegui entrar no servidor. Tente de novo em instantes".into()
+    })
+}
+
+#[tauri::command]
+fn config_jogo_ler(estado: tauri::State<'_, Estado>) -> Value {
+    let xml = std::fs::read_to_string(estado.pasta_cliente().join("MTA").join("config").join("coreconfig.xml")).unwrap_or_default();
+    let mut saida = serde_json::Map::new();
+    for chave in CHAVES_JOGO {
+        saida.insert(chave.to_string(), json!(ler_no(&xml, chave)));
+    }
+    Value::Object(saida)
+}
+
+#[tauri::command]
+fn config_jogo_gravar(estado: tauri::State<'_, Estado>, valores: std::collections::HashMap<String, String>) -> Result<(), String> {
+    if jogo_aberto() {
+        return Err("Feche o jogo antes de mudar as configurações".into());
+    }
+    if !estado.exe_cliente().is_file() {
+        return Err("Baixe o jogo antes de configurar".into());
+    }
+    let pasta = estado.pasta_cliente().join("MTA").join("config");
+    let arquivo = pasta.join("coreconfig.xml");
+    let mut xml = std::fs::read_to_string(&arquivo).unwrap_or_default();
+    for (chave, valor) in &valores {
+        if !CHAVES_JOGO.contains(&chave.as_str()) {
+            continue;
+        }
+        if !valor_valido(chave, valor) {
+            return Err(if chave == "nick" { "O apelido precisa ter de 1 a 22 letras ou números, sem espaços nem acentos".into() } else { format!("Valor inválido em {chave}") });
+        }
+        gravar_no(&mut xml, chave, valor);
+    }
+    std::fs::create_dir_all(&pasta).map_err(|_| "Não consegui gravar as configurações".to_string())?;
+    std::fs::write(&arquivo, xml).map_err(|_| "Não consegui gravar as configurações".to_string())
+}
+
+// Atualização do próprio launcher: baixa a versão nova, confere, troca o executável e reabre
+#[tauri::command]
+async fn launcher_atualizar(app: tauri::AppHandle, estado: tauri::State<'_, Estado>) -> Result<bool, String> {
+    if cfg!(debug_assertions) {
+        return Ok(false);
+    }
+    let Ok(exe) = std::env::current_exe() else { return Ok(false) };
+    let pasta = estado.pasta_launcher();
+    let na_pasta = exe.parent().map(|p| p.to_string_lossy().eq_ignore_ascii_case(&pasta.to_string_lossy())).unwrap_or(false);
+    if !na_pasta {
+        return Ok(false);
+    }
+    let velho = pasta.join("River Launcher.velho.exe");
+    let novo = pasta.join("River Launcher.novo.exe");
+    let _ = std::fs::remove_file(&velho);
+
+    let Ok(resp) = estado.http.get(MANIFESTO_LAUNCHER).send().await else { return Ok(false) };
+    if !resp.status().is_success() {
+        return Ok(false);
+    }
+    let Ok(m) = resp.json::<Manifesto>().await else { return Ok(false) };
+    let confiavel = ORIGENS_CLIENTE.iter().any(|o| m.url.starts_with(o)) && m.sha256.len() == 64 && m.tamanho > 0 && m.tamanho < 60_000_000;
+    if !confiavel || !versao_maior(&m.versao, VERSAO) {
+        return Ok(false);
+    }
+    // Tem versão nova de verdade: avisa a interface pra mostrar "Atualizando"
+    let _ = app.emit("launcher-atualizando", true);
+    let Ok(resp) = estado.http_download.get(&m.url).send().await else { return Ok(false) };
+    if !resp.status().is_success() {
+        return Ok(false);
+    }
+    let Ok(dados) = resp.bytes().await else { return Ok(false) };
+    let conferido: String = Sha256::digest(&dados).iter().map(|b| format!("{b:02x}")).collect();
+    if dados.len() as u64 != m.tamanho || conferido != m.sha256.to_lowercase() {
+        return Ok(false);
+    }
+    if std::fs::write(&novo, &dados).is_err() {
+        return Ok(false);
+    }
+    // O Windows deixa renomear um programa aberto: o atual vira ".velho" e o novo assume o nome
+    if std::fs::rename(&exe, &velho).is_err() {
+        let _ = std::fs::remove_file(&novo);
+        return Ok(false);
+    }
+    if std::fs::rename(&novo, &exe).is_err() {
+        let _ = std::fs::rename(&velho, &exe);
+        return Ok(false);
+    }
+    if std::process::Command::new(&exe).current_dir(&pasta).spawn().is_err() {
+        return Ok(false);
+    }
+    app.exit(0);
+    Ok(true)
+}
+
+#[tauri::command]
+fn definir_endereco(estado: tauri::State<'_, Estado>, endereco: String) -> Result<Option<String>, String> {
+    let endereco = endereco.trim().trim_start_matches("mtasa://").to_string();
+    if endereco.is_empty() {
+        estado.gravar(|d| d.endereco = None);
+        return Ok(None);
+    }
+    if !endereco_valido(&endereco) {
+        return Err("Endereço inválido, use o formato 127.0.0.1:22003".into());
+    }
+    let salvar = endereco.clone();
+    estado.gravar(|d| d.endereco = Some(salvar));
+    Ok(Some(endereco))
+}
+
+#[cfg(windows)]
+fn criar_atalho(alvo: &Path, pasta_atalho: &Path) -> bool {
+    let Ok(mut atalho) = mslnk::ShellLink::new(alvo) else { return false };
+    atalho.set_name(Some("River Battle".to_string()));
+    if let Some(pasta) = alvo.parent() {
+        atalho.set_working_dir(Some(pasta.to_string_lossy().to_string()));
+    }
+    atalho.create_lnk(pasta_atalho.join("River Battle.lnk")).is_ok()
+}
+
+#[cfg(not(windows))]
+fn criar_atalho(_alvo: &Path, _pasta_atalho: &Path) -> bool {
+    false
+}
+
+// Primeira abertura: copia o launcher para a pasta dele, cria os atalhos e reabre de lá
+#[tauri::command]
+fn instalar(app: tauri::AppHandle, estado: tauri::State<'_, Estado>) -> Result<(), String> {
+    let origem = std::env::current_exe().map_err(|_| "Não consegui localizar o instalador".to_string())?;
+    let pasta = estado.pasta_launcher();
+    std::fs::create_dir_all(&pasta).map_err(|_| "Não consegui criar a pasta do launcher".to_string())?;
+    let destino = pasta.join(EXE_LAUNCHER);
+    std::fs::copy(&origem, &destino).map_err(|_| "Não consegui instalar. Feche o River Launcher, se estiver aberto, e tente de novo".to_string())?;
+
+    if let Ok(area) = app.path().desktop_dir() {
+        criar_atalho(&destino, &area);
+    }
+    if let Ok(dados) = app.path().data_dir() {
+        let menu = dados.join("Microsoft").join("Windows").join("Start Menu").join("Programs");
+        if menu.is_dir() {
+            criar_atalho(&destino, &menu);
+        }
+    }
+    std::process::Command::new(&destino)
+        .current_dir(&pasta)
+        .spawn()
+        .map_err(|_| "Instalei, mas não consegui abrir. Use o atalho River Battle na área de trabalho".to_string())?;
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
+fn abrir_pasta(estado: tauri::State<'_, Estado>) -> Result<(), String> {
+    let pasta = estado.pasta_cliente();
+    let _ = std::fs::create_dir_all(&pasta);
+    open::that(pasta).map_err(|_| "Não consegui abrir a pasta".to_string())
+}
+
+#[tauri::command]
+fn abrir(caminho: String) -> Result<(), String> {
+    if !caminho.starts_with('/') || caminho.starts_with("//") || caminho.contains(['\\', '@', ' ']) {
+        return Err("Endereço não permitido".into());
+    }
+    open::that(format!("{SITE}{caminho}")).map_err(|_| "Não consegui abrir o navegador".to_string())
+}
+
+#[tauri::command]
+fn minimizar(janela: tauri::WebviewWindow) {
+    let _ = janela.minimize();
+}
+
+#[tauri::command]
+fn fechar(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
+fn main() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let base = app.path().app_local_data_dir()?;
+            let _ = std::fs::create_dir_all(&base);
+            let dados = std::fs::read_to_string(base.join("launcher.json"))
+                .ok()
+                .and_then(|t| serde_json::from_str::<Dados>(&t).ok())
+                .unwrap_or_default();
+            let agente = format!("RiverLauncher/{VERSAO}");
+            let http = reqwest::Client::builder().user_agent(&agente).timeout(Duration::from_secs(12)).build()?;
+            let http_download = reqwest::Client::builder().user_agent(&agente).connect_timeout(Duration::from_secs(15)).build()?;
+            app.manage(Estado {
+                http,
+                http_download,
+                base,
+                dados: Mutex::new(dados),
+                proibidos: Mutex::new(Vec::new()),
+                manifesto: Mutex::new(None),
+                baixando: AtomicBool::new(false),
+                presenca: Mutex::new(iniciar_presenca()),
+                anticheat: Mutex::new(None),
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            estado_inicial,
+            config_site,
+            cliente_atualizar,
+            entrar,
+            conferir_entrada,
+            pulso,
+            erro_do_jogo,
+            conferir_senha,
+            manutencao,
+            sair_conta,
+            jogar,
+            definir_endereco,
+            config_jogo_ler,
+            config_jogo_gravar,
+            launcher_atualizar,
+            jogo_esta_aberto,
+            anticheat_preparar,
+            anticheat_vivo,
+            anticheat_parar,
+            fechar_jogo,
+            presenca,
+            instalar,
+            abrir_pasta,
+            abrir,
+            minimizar,
+            fechar
+        ])
+        .run(tauri::generate_context!())
+        .expect("erro ao abrir o River Launcher");
+}
