@@ -764,13 +764,14 @@ void CCore::ShowMessageBox(const char* szTitle, const char* szText, unsigned int
 
     // River Battle: avisos simples aparecem na tela propria. Os sem botao (do tipo "aguarde") nao aparecem,
     // porque as telas de abertura e de carregamento ja mostram que o jogo esta trabalhando
-    if (!ResponseHandler && CRiverEsc::Instancia().Disponivel())
+    // (isso vale mesmo antes de a tela propria carregar, senao o "Entrando no jogo" aparece na abertura)
+    if (!ResponseHandler)
     {
         const unsigned int uiBotoes = uiFlags & (MB_BUTTON_OK | MB_BUTTON_CANCEL | MB_BUTTON_YES | MB_BUTTON_NO);
         if (uiBotoes == 0)
             return;
 
-        if (uiBotoes == MB_BUTTON_OK &&
+        if (uiBotoes == MB_BUTTON_OK && CRiverEsc::Instancia().Disponivel() &&
             CRiverEsc::Instancia().Aviso(this, szTitle ? szTitle : "", szText ? szText : "", {"OK"}, [](unsigned int) { g_pCore->RemoveMessageBox(); }))
             return;
     }
