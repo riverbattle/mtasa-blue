@@ -1479,6 +1479,33 @@ void CCore::DoPostFramePulse()
     GetGraphStats()->Draw();
     m_pConnectManager->DoPulse();
 
+    // River Battle: o jogo so vive enquanto o launcher viver. O launcher segura um mutex chamado
+    // "RiverLauncherVivo". A cada 2s conferimos esse mutex; se ele sumir (launcher fechado, inclusive
+    // a forca no Gerenciador de Tarefas), o jogo se fecha sozinho. Isso faz "fechar o launcher = cair
+    // do servidor" valer ate contra quem mata o launcher na marra, porque o launcher nao consegue mais
+    // fechar o jogo nesse caso. Pedimos duas faltas seguidas pra nao fechar por um engano momentaneo.
+    if (CRiverEsc::Instancia().Disponivel())
+    {
+        static long long llUltimaConferenciaLauncher = 0;
+        static int       iLauncherSumido = 0;
+        const long long  llAgora = GetTickCount64_();
+        if (llAgora > llUltimaConferenciaLauncher + 2000)
+        {
+            llUltimaConferenciaLauncher = llAgora;
+            HANDLE hLauncher = OpenMutexW(SYNCHRONIZE, FALSE, L"RiverLauncherVivo");
+            if (hLauncher)
+            {
+                CloseHandle(hLauncher);
+                iLauncherSumido = 0;
+            }
+            else if (++iLauncherSumido >= 2)
+            {
+                FileSave(PathJoin(GetLaunchPath(), "river-erro.txt"), "O launcher foi fechado");
+                Quit();
+            }
+        }
+    }
+
     // Update Discord Rich Presence status
     if (const long long ticks = GetTickCount64_(); ticks > m_timeDiscordAppLastUpdate + TIME_DISCORD_UPDATE_RICH_PRESENCE_RATE)
     {
