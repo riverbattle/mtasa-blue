@@ -1,9 +1,10 @@
 name: River Battle
 
 # Gera o cliente e o servidor do River Battle.
-# Roda quando uma tag river-v* é enviada ou pelo botão "Run workflow".
+# Roda a cada envio para a branch river, quando uma tag river-v* é enviada ou pelo botão "Run workflow".
 on:
   push:
+    branches: [river]
     tags: ['river-v*']
   workflow_dispatch:
 
