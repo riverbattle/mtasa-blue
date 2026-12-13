@@ -51,6 +51,7 @@
 #define CORE_MTA_STATIC_BG "cgui\\images\\background.png"
 #define CORE_MTA_LOGO      "cgui\\images\\background_logo.png"
 #define CORE_MTA_FILLER    "cgui\\images\\mta_filler.png"
+#define RIVER_ABERTURA     "cgui\\images\\river_abertura.png"
 #define CORE_MTA_VERSION   "cgui\\images\\version.png"
 
 static const SColor headlineColors[] = {SColorRGBA(233, 234, 106, 255), SColorRGBA(233 / 6 * 4, 234 / 6 * 4, 106 / 6 * 4, 255),
@@ -149,6 +150,36 @@ CMainMenu::CMainMenu(CGUI* pManager)
     m_pFiller2->MoveToBack();
     m_pFiller2->SetPosition(CVector2D(0, iBackgroundY + iBackgroundSizeY));
     m_pFiller2->SetSize(ScreenSize, false);
+
+    // River Battle: abertura do jogo, fundo preto com o logo no centro e a linha de direitos embaixo.
+    // A imagem e 16:9 e fica inteira na tela, centralizada, sobre um fundo preto que cobre o resto
+    {
+        float fLargura = ScreenSize.fX;
+        float fAltura = fLargura * 9.0f / 16.0f;
+        if (fAltura > ScreenSize.fY)
+        {
+            fAltura = ScreenSize.fY;
+            fLargura = fAltura * 16.0f / 9.0f;
+        }
+
+        m_pRiverFundo = reinterpret_cast<CGUIStaticImage*>(pManager->CreateStaticImage());
+        m_pRiverFundo->LoadFromFile(CORE_MTA_FILLER);
+        m_pRiverFundo->SetProperty("InheritsAlpha", "False");
+        m_pRiverFundo->SetPosition(CVector2D(0, 0), false);
+        m_pRiverFundo->SetSize(ScreenSize, false);
+        m_pRiverFundo->SetZOrderingEnabled(false);
+        m_pRiverFundo->SetAlwaysOnTop(true);
+        m_pRiverFundo->SetVisible(false);
+
+        m_pRiverAbertura = reinterpret_cast<CGUIStaticImage*>(pManager->CreateStaticImage());
+        m_pRiverAbertura->LoadFromFile(RIVER_ABERTURA);
+        m_pRiverAbertura->SetProperty("InheritsAlpha", "False");
+        m_pRiverAbertura->SetPosition(CVector2D((ScreenSize.fX - fLargura) * 0.5f, (ScreenSize.fY - fAltura) * 0.5f), false);
+        m_pRiverAbertura->SetSize(CVector2D(fLargura, fAltura), false);
+        m_pRiverAbertura->SetZOrderingEnabled(false);
+        m_pRiverAbertura->SetAlwaysOnTop(true);
+        m_pRiverAbertura->SetVisible(false);
+    }
 
     m_pCanvas = reinterpret_cast<CGUIScrollPane*>(pManager->CreateScrollPane());
     m_pCanvas->SetProperty("ContentPaneAutoSized", "False");
@@ -409,6 +440,8 @@ CMainMenu::~CMainMenu()
     destroyElement(m_pBackground);
     destroyElement(m_pFiller);
     destroyElement(m_pFiller2);
+    destroyElement(m_pRiverAbertura);
+    destroyElement(m_pRiverFundo);
 }
 
 void CMainMenu::SetMenuVerticalPosition(int iPosY)
@@ -544,6 +577,22 @@ void CMainMenu::Update()
                 m_pBackground->SetVisible(true);
                 m_pFiller->SetVisible(true);
                 m_pFiller2->SetVisible(true);
+            }
+        }
+        // Abertura: fundo preto com o logo, por cima do menu antigo, ate o jogo entrar no servidor
+        {
+            static bool bRiverLogoVisivel = false;
+            const bool  bMostrar = !bNoJogo && bMenuAberto && bRiverAbertura && !bJanelas && !bRiver;
+            if (bMostrar != bRiverLogoVisivel)
+            {
+                bRiverLogoVisivel = bMostrar;
+                m_pRiverFundo->SetVisible(bMostrar);
+                m_pRiverAbertura->SetVisible(bMostrar);
+                if (bMostrar)
+                {
+                    m_pRiverFundo->BringToFront();
+                    m_pRiverAbertura->BringToFront();
+                }
             }
         }
         riverEsc.Pulso();

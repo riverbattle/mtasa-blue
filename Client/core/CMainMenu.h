@@ -109,6 +109,8 @@ private:
     CGUIStaticImage* m_pLatestNews;
     CGUIStaticImage* m_pFiller;
     CGUIStaticImage* m_pFiller2;
+    CGUIStaticImage* m_pRiverFundo;     // River Battle: fundo preto da abertura
+    CGUIStaticImage* m_pRiverAbertura;  // River Battle: logo e rodape da abertura
     CGUIStaticImage* m_pVersion;
     CGUIStaticImage* m_pMenuArea;
 
