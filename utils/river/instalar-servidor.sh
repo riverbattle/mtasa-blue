@@ -31,11 +31,23 @@ mkdir -p "$pasta"
 novo=1
 [ -f "$dm/mtaserver.conf" ] && novo=0
 
-if [ "$novo" = "1" ] && command -v ss >/dev/null 2>&1; then
-    if ss -lun | grep -qE ':22003\b' || ss -ltn | grep -qE ':22005\b'; then
-        parar "as portas 22003 ou 22005 ja estao em uso nesta maquina por outro programa"
+ocupada() { ss -lun 2>/dev/null | grep -qE ":$1\b" || ss -ltn 2>/dev/null | grep -qE ":$1\b"; }
+porta="${RIVER_PORTA:-}"
+if [ "$novo" = "1" ]; then
+    if [ -z "$porta" ]; then
+        for p in 22003 22010 22020 22030 22040; do
+            if ! ocupada "$p" && ! ocupada "$((p + 2))" && ! ocupada "$((p + 123))"; then porta="$p"; break; fi
+        done
     fi
+    [ -n "$porta" ] || parar "nao achei porta livre, rode de novo com RIVER_PORTA=numero"
+    if ocupada "$porta" || ocupada "$((porta + 2))"; then parar "a porta $porta ja esta em uso nesta maquina"; fi
+    [ "$porta" = "22003" ] || dizer "A porta 22003 ja tem dono nesta maquina, este servidor vai usar a $porta"
+else
+    porta="$(sed -n 's|.*<serverport>\([0-9]*\)</serverport>.*|\1|p' "$dm/mtaserver.conf" | head -1)"
+    porta="${porta:-22003}"
 fi
+http="$((porta + 2))"
+lista="$((porta + 123))"
 
 dizer "Baixando o servidor do River Battle"
 tmp="$(mktemp -d)"
@@ -72,6 +84,8 @@ if [ "$novo" = "1" ]; then
     sed -i 's|<ase>.*</ase>|<ase>0</ase>|' "$c"
     sed -i 's|<donotbroadcastlan>.*</donotbroadcastlan>|<donotbroadcastlan>1</donotbroadcastlan>|' "$c"
     sed -i 's|<maxplayers>.*</maxplayers>|<maxplayers>100</maxplayers>|' "$c"
+    sed -i "s|<serverport>.*</serverport>|<serverport>$porta</serverport>|" "$c"
+    sed -i "s|<httpport>.*</httpport>|<httpport>$http</httpport>|" "$c"
     sed -i '/<resource src="[^"]*" startup="1"/d' "$c"
 fi
 
@@ -79,9 +93,9 @@ chown -R "$usuario:$usuario" "$pasta"
 
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
     dizer "Liberando as portas no firewall"
-    ufw allow 22003/udp >/dev/null
-    ufw allow 22126/udp >/dev/null
-    ufw allow 22005/tcp >/dev/null
+    ufw allow "$porta/udp" >/dev/null
+    ufw allow "$lista/udp" >/dev/null
+    ufw allow "$http/tcp" >/dev/null
 fi
 
 if [ "$tem_systemd" = "1" ]; then
@@ -119,7 +133,7 @@ fi
 ip="$(curl -fsS -4 --max-time 8 https://api.ipify.org 2>/dev/null || hostname -I | awk '{print $1}')"
 cat <<FIM
 
-  Endereco do servidor : $ip:22003
+  Endereco do servidor : $ip:$porta
   Pasta                : $jogo
   Resources            : $dm/resources
   Configuracao         : $dm/mtaserver.conf
