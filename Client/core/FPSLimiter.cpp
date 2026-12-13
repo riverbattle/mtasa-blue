@@ -197,7 +197,7 @@ namespace FPSLimiter
 #endif
             auto* pConsole = CCore::GetSingleton().GetConsole();
             if (pConsole)
-                CCore::GetSingleton().GetConsole()->Print(ss.str().c_str());
+                WriteDebugEvent(ss.str().c_str());  // River Battle: fica so no registro, sem aparecer no console
             OutputDebugLine(ss.str().c_str());
         }
     }

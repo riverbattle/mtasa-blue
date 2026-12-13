@@ -167,7 +167,7 @@ bool CWebCore::Initialise(bool gpuEnabled)
 
     if (bIsElevated && !std::getenv("WINE"))
     {
-        g_pCore->GetConsole()->Printf("WARNING: Running as Administrator - browser features may be limited");
+        OutputDebugLine("Running as Administrator - browser features may be limited");  // River Battle: sem aviso no console
     }
 
     // Verify CEFLauncher can run in current environment
