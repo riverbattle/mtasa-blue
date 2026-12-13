@@ -709,6 +709,8 @@ async fn launcher_atualizar(app: tauri::AppHandle, estado: tauri::State<'_, Esta
     if !confiavel || !versao_maior(&m.versao, VERSAO) {
         return Ok(false);
     }
+    // Tem versão nova de verdade: avisa a interface pra mostrar "Atualizando"
+    let _ = app.emit("launcher-atualizando", true);
     let Ok(resp) = estado.http_download.get(&m.url).send().await else { return Ok(false) };
     if !resp.status().is_success() {
         return Ok(false);

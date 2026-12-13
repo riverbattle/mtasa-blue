@@ -19,6 +19,7 @@ const versaoMenor = (a, b) => {
 
 function acao() {
   const s = estado.site;
+  if (estado.atualizandoLauncher) return { texto: 'Atualizando', parado: true };
   if (s && s.versaoMinima && versaoMenor(estado.versao, s.versaoMinima)) return { texto: 'Atualizar o launcher', parado: false, fazer: () => chamar('abrir', { caminho: '/launcher' }), desatualizado: true };
   if (estado.entrando) return { texto: 'Aguardando', parado: true };
   if (!estado.logado && !(s && s.semRotas)) return { texto: 'Entrar com Discord', fazer: entrar };
@@ -273,6 +274,13 @@ el('cfg-endereco-ok').onclick = async () => {
     pintar();
   } catch (e) { el('painel').hidden = true; aviso(String(e), true); }
 };
+window.__TAURI__.event.listen('launcher-atualizando', () => {
+  estado.atualizandoLauncher = true;
+  tirarCarregamento();
+  aviso('Atualizando o launcher. Não feche, ele reabre sozinho');
+  pintar();
+});
+
 window.__TAURI__.event.listen('cliente-progresso', e => {
   if (!estado.baixando) return;
   estado.baixando = e.payload;
@@ -368,4 +376,12 @@ el('inst-ok').onclick = async () => {
   await pulso();
   setInterval(pulso, 30000);
   setInterval(buscarSite, 120000);
+  // Vigia local rapido: enquanto esta jogando, confere o jogo a cada 2s pelo mutex.
+  // Assim, quando o jogador fecha o jogo, o launcher volta na hora em vez de esperar
+  // o proximo pulso do servidor (ate 30s).
+  setInterval(async () => {
+    if (!estado.jogando) return;
+    const aberto = await chamar('jogo_river_aberto').catch(() => true);
+    if (!aberto) { estado.jogando = false; estado.abrindo = false; pintar(); }
+  }, 2000);
 })();
