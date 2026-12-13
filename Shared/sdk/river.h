@@ -5,7 +5,7 @@
 
 // Servidor em que o cliente entra quando abre sem endereco na linha de comando.
 // O River Launcher manda o endereco atual; este valor e a reserva.
-#define RIVER_ENDERECO_PADRAO "mtasa://144.225.189.145:22958"
+#define RIVER_ENDERECO_PADRAO "mtasa://45.157.16.27:22010"
 
 // Arquivo que o River Launcher grava na pasta do cliente logo antes de abrir o jogo
 #define RIVER_ARQUIVO_TOKEN L"river.token"

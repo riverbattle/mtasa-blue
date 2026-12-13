@@ -82,7 +82,7 @@ if [ "$novo" = "1" ]; then
     sed -i 's|<servername>.*</servername>|<servername>River Battle</servername>|' "$c"
     sed -i 's|<disableac>.*</disableac>|<disableac>5,6,21</disableac>|' "$c"
     sed -i 's|<ase>.*</ase>|<ase>0</ase>|' "$c"
-    sed -i 's|<donotbroadcastlan>.*</donotbroadcastlan>|<donotbroadcastlan>1</donotbroadcastlan>|' "$c"
+    sed -i 's|<donotbroadcastlan>.*</donotbroadcastlan>|<donotbroadcastlan>0</donotbroadcastlan>|' "$c"
     sed -i 's|<maxplayers>.*</maxplayers>|<maxplayers>100</maxplayers>|' "$c"
     sed -i "s|<serverport>.*</serverport>|<serverport>$porta</serverport>|" "$c"
     sed -i "s|<httpport>.*</httpport>|<httpport>$http</httpport>|" "$c"

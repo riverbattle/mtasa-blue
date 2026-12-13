@@ -1636,7 +1636,7 @@ long WINAPI CCrashDumpWriter::HandleExceptionGlobal(_EXCEPTION_POINTERS* pExcept
         HWND hDialogWindow = nullptr;
         for (std::size_t attempts = 0; attempts < MAX_WINDOW_POLL_ATTEMPTS && hDialogWindow == nullptr; ++attempts)
         {
-            hDialogWindow = FindWindowW(nullptr, L"MTA: San Andreas has encountered a problem");
+            hDialogWindow = FindWindowW(nullptr, L"River Battle has encountered a problem");
             if (hDialogWindow == nullptr)
                 Sleep(Milliseconds(WINDOW_POLL_TIMEOUT));
         }
@@ -2832,7 +2832,7 @@ void CCrashDumpWriter::DumpMiniDump(_EXCEPTION_POINTERS* pException, CExceptionI
             HWND hDialogWindow = nullptr;
             for (std::size_t attempts = 0; attempts < MAX_WINDOW_POLL_ATTEMPTS && hDialogWindow == nullptr; ++attempts)
             {
-                hDialogWindow = FindWindowW(nullptr, L"MTA: San Andreas has encountered a problem");
+                hDialogWindow = FindWindowW(nullptr, L"River Battle has encountered a problem");
                 if (hDialogWindow == nullptr)
                     Sleep(Milliseconds(WINDOW_POLL_TIMEOUT));
             }
@@ -2935,7 +2935,7 @@ void CCrashDumpWriter::DumpMiniDump(_EXCEPTION_POINTERS* pException, CExceptionI
             HWND hDialogWindow = nullptr;
             for (std::size_t attempts = 0; attempts < SHELL_EXEC_POLL_ATTEMPTS && hDialogWindow == nullptr; attempts++)
             {
-                hDialogWindow = FindWindowW(nullptr, L"MTA: San Andreas has encountered a problem");
+                hDialogWindow = FindWindowW(nullptr, L"River Battle has encountered a problem");
                 if (hDialogWindow == nullptr)
                     Sleep(Milliseconds(WINDOW_POLL_TIMEOUT));
             }
@@ -2968,14 +2968,14 @@ void CCrashDumpWriter::DumpMiniDump(_EXCEPTION_POINTERS* pException, CExceptionI
         AddReportLog(3129, "RunErrorTool completely failed to launch crash dialog");
 
         const wchar_t* emergencyMessage =
-            L"MTA: San Andreas has crashed.\n\n"
+            L"River Battle has crashed.\n\n"
             L"The usual crash dialog has also failed, with this as fallback.\n\n"
             L"Crash information has been saved to:\n"
             L"MTA San Andreas\\mta\\core.log\n\n"
             L"Contact support on the MTA discord: https://discord.gg/RygaCSD.\n\n"
             L"The game will now close.";
 
-        MessageBoxW(nullptr, emergencyMessage, L"MTA: San Andreas - Fatal Error", MB_OK | MB_ICONERROR | MB_SYSTEMMODAL | MB_SETFOREGROUND | MB_TOPMOST);
+        MessageBoxW(nullptr, emergencyMessage, L"River Battle - Fatal Error", MB_OK | MB_ICONERROR | MB_SYSTEMMODAL | MB_SETFOREGROUND | MB_TOPMOST);
     }
 
     return dialogLaunched;

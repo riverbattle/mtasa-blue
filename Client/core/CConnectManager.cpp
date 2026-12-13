@@ -247,9 +247,8 @@ void CConnectManager::DoPulse()
                 // Is different version?
                 if (m_pServerItem->bScanned && m_pServerItem->strVersion != MTA_DM_ASE_VERSION)
                 {
-                    // Version mis-match. See about launching compatible .exe
-                    GetVersionUpdater()->InitiateSidegradeLaunch(m_pServerItem->strVersion, m_strHost.c_str(), m_usPort, m_strNick.c_str(),
-                                                                 m_strPassword.c_str());
+                    // River Battle: nunca oferece abrir outra versao (isso abriria o MTA comum instalado no computador)
+                    CCore::GetSingleton().ShowMessageBox("River Battle", "Este servidor nao aceita o seu jogo. Feche e abra de novo pelo launcher", MB_BUTTON_OK | MB_ICON_ERROR);
                     Abort();
                     return;
                 }
