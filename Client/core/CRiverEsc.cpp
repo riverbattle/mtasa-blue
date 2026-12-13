@@ -186,7 +186,8 @@ void CRiverEsc::Atualizar()
     if (!m_pView || !m_pGUI)
         return;
 
-    const bool bVisivel = Disponivel() && (!m_strModo.empty() || m_bConsole || m_pAvisoDono != nullptr);
+    const bool bFechando = m_ulSaiuDaPausa != 0 && GetTickCount32() - m_ulSaiuDaPausa < 190;
+    const bool bVisivel = Disponivel() && (!m_strModo.empty() || m_bConsole || m_pAvisoDono != nullptr || bFechando);
     if (bVisivel != m_bVisivel)
     {
         m_bVisivel = bVisivel;
@@ -212,6 +213,7 @@ bool CRiverEsc::Definir(const char* szModo)
 
     if (strModo != m_strModo)
     {
+        m_ulSaiuDaPausa = (m_strModo == "pausa" && strModo.empty()) ? GetTickCount32() : 0;
         m_strModo = strModo;
         m_bCapturando = false;
 

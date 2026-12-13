@@ -227,3 +227,13 @@ body[data-modo=menu] #hero-sub { visibility: hidden; }
 .sel-lista .sel-pag button:disabled { color: var(--dim); cursor: default; background: none; }
 .sel-pag .seta::before { content: ""; display: inline-block; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); }
 .sel-pag .seta.esq::before { transform: rotate(135deg); }
+
+/* transicao ao abrir e fechar a pausa */
+body.entrando { animation: abrir .2s ease-out both; }
+body.entrando .top { animation: descerTopo .26s cubic-bezier(.2,.8,.2,1) both; }
+body.entrando main { animation: subir .3s cubic-bezier(.2,.8,.2,1) both; }
+body.saindo { animation: fechar .16s ease-in both; }
+@keyframes abrir { from { opacity: 0; } }
+@keyframes fechar { to { opacity: 0; } }
+@keyframes descerTopo { from { transform: translateY(-100%); } }
+@keyframes subir { from { transform: translateY(18px); } }

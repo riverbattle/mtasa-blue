@@ -58,13 +58,25 @@ function carregarFoto() {
   }).catch(e => registrar('foto: nao consegui falar com o site (' + e.message + ')'));
 }
 window.riverEstado = novo => { estado = Object.assign({}, estado, novo); pintarEstado(); if (document.body.dataset.modo === 'pausa' || document.body.dataset.modo === 'menu') carregarFoto(); };
-window.riverModo = modo => {
-  const antes = document.body.dataset.modo;
+let saindo = 0;
+function aplicarModo(modo, antes) {
   document.body.dataset.modo = modo;
-  q('#hero-sub').textContent = modo === 'pausa' ? 'Jogo em pausa' : 'Battle Royale competitivo';
+  q('#hero-sub').textContent = modo === 'pausa' ? 'Jogo em pausa' : '';
   if (modo && (modo !== antes || modo === 'pausa')) tela('inicio');
   fecharListas(); pintarEstado();
   if (modo === 'pausa' || modo === 'menu') carregarEquipe();
+}
+window.riverModo = modo => {
+  const corpo = document.body, antes = corpo.dataset.modo;
+  clearTimeout(saindo); corpo.classList.remove('saindo', 'entrando');
+  // fechar a pausa: a tela some com uma transicao curta antes de sair
+  if (!modo && antes === 'pausa') {
+    corpo.classList.add('saindo');
+    saindo = setTimeout(() => { corpo.classList.remove('saindo'); aplicarModo('', antes); }, 170);
+    return;
+  }
+  aplicarModo(modo, antes);
+  if (modo === 'pausa' && antes !== 'pausa') { void corpo.offsetWidth; corpo.classList.add('entrando'); }
 };
 
 // opções

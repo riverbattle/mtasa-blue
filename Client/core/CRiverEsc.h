@@ -100,6 +100,7 @@ private:
     std::list<std::vector<std::string>>      m_fila;
 
     unsigned long m_ulPreparou = 0;
+    unsigned long m_ulSaiuDaPausa = 0;  // a tela fica visivel mais um instante para a transicao de fechar
     bool          m_bVisivel = false;
     bool m_bFoco = false;
 
