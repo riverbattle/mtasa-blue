@@ -167,7 +167,7 @@ CMainMenu::CMainMenu(CGUI* pManager)
     m_pVersion->LoadFromFile(CORE_MTA_VERSION);
     m_pVersion->SetParent(m_pCanvas);
     m_pVersion->SetPosition(CVector2D(0.855f, 0.512f), true);
-    m_pVersion->SetSize(CVector2D((32 / NATIVE_RES_X) * m_iMenuSizeX, (32 / NATIVE_RES_Y) * m_iMenuSizeY), false);
+    m_pVersion->SetSize(CVector2D(0, 0), false);  // River Battle: sem o selo de versao ao lado do logo
     m_pVersion->SetProperty("InheritsAlpha", "False");
 
     float fBase = 0.613f;
@@ -316,7 +316,7 @@ CMainMenu::CMainMenu(CGUI* pManager)
     if (CXMLNode* pOldNode = pConfig->FindSubNode(CONFIG_NODE_SERVER_INT))
         pConfig->DeleteSubNode(pOldNode);
 
-#ifdef CI_BUILD
+#if 0  // River Battle: sem a faixa vermelha de "feature-branch build"
     // Add feature branch alert
     m_pFeatureBranchAlertTexture.reset(reinterpret_cast<CGUITexture*>(m_pManager->CreateTexture()));
     std::int32_t buffer = 0xFFFF0000;
@@ -1157,6 +1157,9 @@ bool CMainMenu::SetItemHoverProgress(sMenuItem* pItem, float fProgress, bool bHo
 
 void CMainMenu::SetNewsHeadline(int iIndex, const SString& strHeadline, const SString& strDate, bool bIsNew)
 {
+    // River Battle: o menu nao mostra as noticias do MTA
+    return;
+
     if (iIndex < 0 || iIndex > 2)
         return;
 

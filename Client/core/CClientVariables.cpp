@@ -406,7 +406,14 @@ void CClientVariables::LoadDefaults()
     if (!Exists("locale"))
     {
         SString strLangCode = GetApplicationSetting("locale");
-        Set("locale", !strLangCode.empty() ? strLangCode : _S("en_US"));
+        Set("locale", !strLangCode.empty() ? strLangCode : _S("pt_BR"));
+    }
+
+    // River Battle: na primeira abertura deste cliente o jogo passa para portugues (o jogador pode trocar depois)
+    if (!Exists("river_idioma"))
+    {
+        Set("locale", _S("pt_BR"));
+        Set("river_idioma", _S("1"));
     }
 
     // Set default resolution to native resolution
