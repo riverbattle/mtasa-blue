@@ -46,7 +46,7 @@ window.riverModo = modo => {
   const antes = document.body.dataset.modo;
   document.body.dataset.modo = modo;
   q('#hero-sub').textContent = modo === 'pausa' ? 'Jogo em pausa' : 'Battle Royale competitivo';
-  if (modo !== antes || modo === 'pausa') tela('inicio');
+  if (modo && (modo !== antes || modo === 'pausa')) tela('inicio');
   fecharListas(); pintarEstado();
   if (modo === 'pausa' || modo === 'menu') carregarEquipe();
 };
@@ -197,6 +197,58 @@ function carregarEquipe() {
     equipe = d.equipe.filter(g => g && Array.isArray(g.pessoas)); equipeCarregada = true; pintarEquipe();
   }).catch(() => {});
 }
+
+// aviso e pergunta
+window.riverAviso = a => {
+  q('#aviso').classList.toggle('aberto', !!a);
+  if (!a) return;
+  q('#aviso-titulo').textContent = a.titulo || 'River Battle';
+  q('#aviso-texto').textContent = a.texto || '';
+  const caixa = q('#aviso-botoes'); caixa.innerHTML = '';
+  const botoes = a.botoes || [];
+  for (let i = botoes.length - 1; i >= 0; i--) {
+    const b = document.createElement('button');
+    b.className = 'btn' + (botoes.length > 1 && i !== botoes.length - 1 ? ' ghost' : '');
+    b.textContent = botoes[i];
+    b.onclick = () => enviar('aviso', i);
+    caixa.append(b);
+  }
+};
+
+// console
+const cLinhas = q('#console-linhas'), cEntrada = q('#console-entrada');
+let cHistorico = [], cPosicao = 0;
+window.riverConsole = linhas => {
+  for (const l of linhas) {
+    const d = document.createElement('div'); d.textContent = l;
+    if (l.startsWith('> ')) d.className = 'meu';
+    cLinhas.append(d);
+  }
+  while (cLinhas.childElementCount > 400) cLinhas.firstChild.remove();
+  cLinhas.scrollTop = cLinhas.scrollHeight;
+};
+window.riverConsoleLimpar = () => { cLinhas.innerHTML = ''; };
+window.riverConsoleAberto = aberto => {
+  q('#console').classList.toggle('aberto', aberto);
+  if (aberto) { cEntrada.focus(); cLinhas.scrollTop = cLinhas.scrollHeight; } else cEntrada.blur();
+};
+cEntrada.onkeydown = e => {
+  if (e.key === 'Enter') {
+    const v = cEntrada.value.trim(); cEntrada.value = '';
+    if (!v) return;
+    if (cHistorico[cHistorico.length - 1] !== v) cHistorico.push(v);
+    if (cHistorico.length > 60) cHistorico.shift();
+    cPosicao = cHistorico.length;
+    enviar('console', v);
+  } else if (e.key === 'ArrowUp') {
+    if (cPosicao > 0) cPosicao--;
+    cEntrada.value = cHistorico[cPosicao] || ''; e.preventDefault();
+  } else if (e.key === 'ArrowDown') {
+    if (cPosicao < cHistorico.length) cPosicao++;
+    cEntrada.value = cHistorico[cPosicao] || ''; e.preventDefault();
+  }
+};
+q('#console').addEventListener('mouseup', () => { if (!String(window.getSelection())) cEntrada.focus(); });
 
 pintarEquipe(); pintarTeclas(); pintarEstado();
 if (noJogo) enviar('pedir'); else carregarEquipe();

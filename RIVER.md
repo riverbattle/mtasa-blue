@@ -31,3 +31,4 @@ O servidor precisa ser o deste fork (clientes do MTA oficial não entram nele, e
 - `Client/core/CMessageLoopHook.cpp`: captura da tecla nova na troca de teclas
 - `Client/mods/deathmatch/logic/CTransferBox.*`: o andamento do download vai para a tela própria de carregamento
 - `Client/mods/deathmatch/logic/CPacketHandler.cpp`: aviso de entrada no chat com a marca do River Battle
+- `Client/core/CConsole.cpp`, `CQuestionBox.*`, `CCore.cpp` (ShowMessageBox) e `CGUI.cpp`: console do F8, avisos e perguntas passam a aparecer na tela própria quando ela está disponível

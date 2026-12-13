@@ -41,8 +41,14 @@ public:
     void         SetAutoCloseOnConnect(bool bEnable);
     void         OnConnect();
 
+    bool         JanelaVisivel();  // River Battle: so a janela antiga, sem contar o aviso da tela propria
+
 private:
     bool OnButtonClick(CGUIElement* pElement);
+    void Clicou(unsigned int uiButton);
+    bool RiverMostrar();
+
+    bool m_bRiverEdicao = false;
 
     CGUIWindow*              m_pWindow;
     CGUILabel*               m_pMessage;

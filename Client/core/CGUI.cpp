@@ -10,6 +10,7 @@
  *****************************************************************************/
 
 #include "StdInc.h"
+#include "CRiverEsc.h"
 #include "CNewsBrowser.h"
 #include <game/CGame.h>
 #include <windowsx.h>
@@ -921,6 +922,9 @@ bool CLocalGUI::InputGoesToGUI()
     CGUI* pGUI = CCore::GetSingleton().GetGUI();
     if (!pGUI)
         return false;
+
+    if (CRiverEsc::Instancia().PrecisaCursor())  // River Battle: aviso ou console da tela propria
+        return true;
 
     return (IsConsoleVisible() || IsMainMenuVisible() || IsChatBoxInputEnabled() || m_bForceCursorVisible || pGUI->GetGUIInputEnabled() ||
             !CCore::GetSingleton().IsFocused() || IsWebRequestGUIVisible());

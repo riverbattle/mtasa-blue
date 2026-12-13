@@ -501,7 +501,7 @@ void CMainMenu::Update()
         CRiverEsc&           riverEsc = CRiverEsc::Instancia();
         const bool           bNoJogo = m_bIsIngame && g_pCore->IsConnected();
         const bool           bMenuAberto = (m_ucFade == FADE_IN || m_ucFade == FADE_VISIBLE);
-        const bool           bJanelas = m_Settings.IsVisible() || m_QuestionBox.IsVisible() || m_Credits.IsVisible();
+        const bool           bJanelas = m_Settings.IsVisible() || m_QuestionBox.JanelaVisivel() || m_Credits.IsVisible();
 
         if (bNoJogo && !bRiverConectado)
             ulRiverEntrou = GetTickCount32();

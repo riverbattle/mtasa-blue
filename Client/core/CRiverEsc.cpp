@@ -48,6 +48,8 @@ namespace
                 strSaida += '\\';
                 strSaida += c;
             }
+            else if (c == '\n')
+                strSaida += "\\n";
             else if (c == '<' || c == '>' || static_cast<unsigned char>(c) < 0x20)
                 strSaida += ' ';
             else
@@ -147,6 +149,12 @@ void CRiverEsc::Destruir()
     m_bTentou = false;
     m_bCapturando = false;
     m_fila.clear();
+    m_bVisivel = false;
+    m_bFoco = false;
+    m_bConsole = false;
+    m_uiConsolePendentes = m_console.size();
+    m_pAvisoDono = nullptr;
+    m_avisoClique = nullptr;
 
     if (m_pView)
         m_pView->ClearWebBrowserEvents(this);
@@ -172,45 +180,134 @@ void CRiverEsc::Destruir()
     }
 }
 
+void CRiverEsc::Atualizar()
+{
+    if (!m_pView || !m_pGUI)
+        return;
+
+    const bool bVisivel = Disponivel() && (!m_strModo.empty() || m_bConsole || m_pAvisoDono != nullptr);
+    if (bVisivel != m_bVisivel)
+    {
+        m_bVisivel = bVisivel;
+        m_pGUI->SetVisible(bVisivel);
+        m_pView->SetRenderingPaused(!bVisivel);
+    }
+
+    const bool bFoco = bVisivel && RecebeTeclado();
+    if (bFoco != m_bFoco)
+    {
+        m_bFoco = bFoco;
+        if (bFoco)
+            m_pGUI->Activate();
+        m_pView->Focus(bFoco);
+    }
+}
+
 bool CRiverEsc::Definir(const char* szModo)
 {
     std::string strModo = szModo ? szModo : "";
-    if (!m_pView || !m_pGUI || !m_bPronto || m_bFalhou)
+    if (!Disponivel())
         strModo.clear();
 
-    if (strModo == m_strModo)
-        return !m_strModo.empty();
-
-    m_strModo = strModo;
-    m_bCapturando = false;
-    if (!m_pView || !m_pGUI)
-        return false;
-
-    m_pGUI->SetVisible(!strModo.empty());
-    m_pView->SetRenderingPaused(strModo.empty());
-
-    if (strModo.empty())
+    if (strModo != m_strModo)
     {
-        m_pView->Focus(false);
-        return false;
+        m_strModo = strModo;
+        m_bCapturando = false;
+
+        if (m_pView)
+        {
+            m_pView->ExecuteJavascript(SString("if (window.riverModo) riverModo(\"%s\");", strModo.c_str()));
+            if (!strModo.empty())
+            {
+                m_iQuadros = 0;
+                m_ulUltimoEnvio = GetTickCount32();
+                EnviarEstado();
+                if (strModo == "pausa" || strModo == "menu")
+                {
+                    EnviarConfig();
+                    EnviarTeclas();
+                }
+            }
+        }
     }
 
-    m_pView->ExecuteJavascript(SString("if (window.riverModo) riverModo(\"%s\");", strModo.c_str()));
-    m_iQuadros = 0;
-    m_ulUltimoEnvio = GetTickCount32();
-    EnviarEstado();
+    Atualizar();
+    return !m_strModo.empty();
+}
 
-    if (RecebeTeclado())
+void CRiverEsc::Console(bool bAberto)
+{
+    if (!Disponivel())
+        bAberto = false;
+    if (bAberto == m_bConsole)
+        return;
+
+    m_bConsole = bAberto;
+    if (m_pView)
+        m_pView->ExecuteJavascript(bAberto ? "if (window.riverConsoleAberto) riverConsoleAberto(true);" : "if (window.riverConsoleAberto) riverConsoleAberto(false);");
+    Atualizar();
+}
+
+void CRiverEsc::ConsoleLinha(const char* szTexto)
+{
+    if (!szTexto)
+        return;
+
+    std::vector<SString> partes;
+    SString(szTexto).Split("\n", partes);
+    for (const SString& strParte : partes)
     {
-        m_pGUI->Activate();
-        m_pView->Focus(true);
-        EnviarConfig();
-        EnviarTeclas();
-    }
-    else
-        m_pView->Focus(false);
+        if (strParte.empty() && partes.size() > 1)
+            continue;
 
+        m_console.push_back(strParte.length() > 600 ? strParte.Left(600) : strParte);
+        m_uiConsolePendentes++;
+        if (m_console.size() > 400)
+            m_console.pop_front();
+    }
+    m_uiConsolePendentes = std::min(m_uiConsolePendentes, m_console.size());
+}
+
+void CRiverEsc::ConsoleLimpar()
+{
+    m_console.clear();
+    m_uiConsolePendentes = 0;
+    if (m_pView && Disponivel())
+        m_pView->ExecuteJavascript("if (window.riverConsoleLimpar) riverConsoleLimpar();");
+}
+
+bool CRiverEsc::Aviso(const void* pDono, const std::string& strTitulo, const std::string& strTexto, const std::vector<std::string>& botoes,
+                      std::function<void(unsigned int)> aoClicar)
+{
+    if (!Disponivel() || !pDono)
+        return false;
+
+    SString strBotoes;
+    for (const std::string& strBotao : botoes)
+    {
+        if (!strBotoes.empty())
+            strBotoes += ", ";
+        strBotoes += SString("\"%s\"", *RiverTextoJS(strBotao));
+    }
+
+    m_pAvisoDono = pDono;
+    m_avisoClique = std::move(aoClicar);
+    m_pView->ExecuteJavascript(SString("if (window.riverAviso) riverAviso({ titulo: \"%s\", texto: \"%s\", botoes: [%s] });", *RiverTextoJS(strTitulo),
+                                       *RiverTextoJS(strTexto), strBotoes.c_str()));
+    Atualizar();
     return true;
+}
+
+void CRiverEsc::AvisoFechar(const void* pDono)
+{
+    if (!pDono || m_pAvisoDono != pDono)
+        return;
+
+    m_pAvisoDono = nullptr;
+    m_avisoClique = nullptr;
+    if (m_pView)
+        m_pView->ExecuteJavascript("if (window.riverAviso) riverAviso(null);");
+    Atualizar();
 }
 
 bool CRiverEsc::Carregando(bool bAtivo, float fProgresso, const char* szTexto)
@@ -218,7 +315,7 @@ bool CRiverEsc::Carregando(bool bAtivo, float fProgresso, const char* szTexto)
     m_bCarregando = bAtivo;
     m_fProgresso = std::max(0.0f, std::min(1.0f, fProgresso));
     m_strCarregando = szTexto ? szTexto : "";
-    return m_pView && m_pGUI && m_bPronto && !m_bFalhou;
+    return Disponivel();
 }
 
 void CRiverEsc::EnviarEstado()
@@ -673,6 +770,30 @@ void CRiverEsc::Executar(const std::vector<std::string>& args)
         EnviarEstado();
         EnviarConfig();
         EnviarTeclas();
+        m_uiConsolePendentes = m_console.size();
+    }
+    else if (strAcao == "console" && args.size() >= 2)
+    {
+        const std::string& strLinha = args[1];
+        if (strLinha.empty() || strLinha.length() > 1000)
+            return;
+
+        g_pCore->GetConsole()->Echo(SString("> %s", strLinha.c_str()));
+
+        const size_t      uiEspaco = strLinha.find(' ');
+        const std::string strComando = strLinha.substr(0, uiEspaco);
+        const std::string strResto = (uiEspaco == std::string::npos) ? "" : strLinha.substr(uiEspaco + 1);
+        CCommands::GetSingleton().Execute(strComando.c_str(), strResto.c_str());
+    }
+    else if (strAcao == "console-fechar")
+        CLocalGUI::GetSingleton().SetConsoleVisible(false);
+    else if (strAcao == "aviso" && args.size() >= 2)
+    {
+        if (m_pAvisoDono && m_avisoClique)
+        {
+            const auto aoClicar = m_avisoClique;
+            aoClicar(static_cast<unsigned int>(std::max(0, atoi(args[1].c_str()))));
+        }
     }
 }
 
@@ -685,6 +806,21 @@ void CRiverEsc::Pulso()
         fila.swap(m_fila);
         for (const auto& args : fila)
             Executar(args);
+    }
+
+    // Linhas novas do console
+    if (m_uiConsolePendentes > 0 && Disponivel())
+    {
+        const size_t uiEnviar = std::min<size_t>(m_uiConsolePendentes, 120);
+        SString      strLinhas;
+        for (size_t i = m_console.size() - m_uiConsolePendentes; i < m_console.size() - m_uiConsolePendentes + uiEnviar; i++)
+        {
+            if (!strLinhas.empty())
+                strLinhas += ", ";
+            strLinhas += SString("\"%s\"", *RiverTextoJS(m_console[i]));
+        }
+        m_uiConsolePendentes -= uiEnviar;
+        m_pView->ExecuteJavascript(SString("if (window.riverConsole) riverConsole([%s]);", strLinhas.c_str()));
     }
 
     if (m_strModo.empty())

@@ -10,6 +10,7 @@
  *****************************************************************************/
 
 #include "StdInc.h"
+#include "CRiverEsc.h"
 
 using SharedUtil::CalcMTASAPath;
 using std::string;
@@ -84,6 +85,9 @@ void CConsole::Echo(const char* szText)
         FlushPendingAdd();
 
     CConsoleLogger::GetSingleton().LinePrintf("[Output] : %s", szText);
+
+    // River Battle: o console proprio mostra as mesmas linhas
+    CRiverEsc::Instancia().ConsoleLinha(szText);
 }
 
 void CConsole::Print(const char* szText)
@@ -114,6 +118,7 @@ void CConsole::Clear()
         m_strPendingAdd.clear();
         m_strSavedInputText.clear();
     }
+    CRiverEsc::Instancia().ConsoleLimpar();
 }
 
 bool CConsole::IsEnabled()
@@ -142,7 +147,7 @@ void CConsole::SetEnabled(bool bEnabled)
 
 bool CConsole::IsVisible()
 {
-    return m_pWindow->IsVisible();
+    return m_pWindow->IsVisible() || CRiverEsc::Instancia().ConsoleAberto();
 }
 
 void CConsole::SetVisible(bool bVisible)
@@ -152,6 +157,18 @@ void CConsole::SetVisible(bool bVisible)
     {
         CMultiplayer* pMultiplayer = CCore::GetSingleton().GetMultiplayer();
         pMultiplayer->DisablePadHandler(bVisible);
+
+        // River Battle: quando a tela propria esta disponivel, o console e o dela
+        if (CRiverEsc::Instancia().Disponivel() || CRiverEsc::Instancia().ConsoleAberto())
+        {
+            CRiverEsc::Instancia().Console(bVisible);
+            if (CRiverEsc::Instancia().ConsoleAberto() == bVisible)
+            {
+                m_pWindow->SetVisible(false);
+                m_pInput->Deactivate();
+                return;
+            }
+        }
 
         m_pWindow->SetVisible(bVisible);
 
@@ -181,7 +198,7 @@ void CConsole::Hide()
 
 bool CConsole::IsInputActive()
 {
-    return IsVisible() && m_pInput->IsActive();
+    return m_pWindow->IsVisible() && m_pInput->IsActive();
 }
 
 void CConsole::ActivateInput()

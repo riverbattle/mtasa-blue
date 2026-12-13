@@ -11,6 +11,7 @@
  *****************************************************************************/
 
 #include "StdInc.h"
+#include "CRiverEsc.h"
 
 extern CCore* g_pCore;
 
@@ -49,10 +50,36 @@ CQuestionBox::~CQuestionBox()
 void CQuestionBox::Hide()
 {
     m_pWindow->SetVisible(false);
+    CRiverEsc::Instancia().AvisoFechar(this);
+}
+
+// River Battle: perguntas sem caixa de texto aparecem na tela propria, com os mesmos botoes e respostas
+bool CQuestionBox::RiverMostrar()
+{
+    if (m_bRiverEdicao)
+        return false;
+
+    std::vector<std::string> botoes;
+    for (unsigned int i = 0; i < m_uiActiveButtons && i < m_ButtonList.size(); i++)
+        botoes.push_back(m_ButtonList[i]->GetText());
+
+    return CRiverEsc::Instancia().Aviso(this, m_pWindow->GetText(), m_pMessage->GetText(), botoes, [this](unsigned int uiButton) { Clicou(uiButton); });
+}
+
+bool CQuestionBox::JanelaVisivel()
+{
+    return m_pWindow->IsVisible();
 }
 
 void CQuestionBox::Show()
 {
+    if (RiverMostrar())
+    {
+        m_pWindow->SetVisible(false);
+        g_pCore->RemoveMessageBox();
+        return;
+    }
+
     // Layout - Calc how many lines of text
     SString      strMsg = m_pMessage->GetText();
     unsigned int uiNumLines = std::count(strMsg.begin(), strMsg.end(), '\n') + 1;
@@ -110,6 +137,7 @@ void CQuestionBox::Reset()
     Hide();
     m_uiLastButton = -1;
     m_bAutoCloseOnConnect = false;
+    m_bRiverEdicao = false;
     m_strMsg = "";
     SetTitle("");
     SetMessage("");
@@ -126,17 +154,23 @@ void CQuestionBox::Reset()
 void CQuestionBox::SetTitle(const SString& strTitle)
 {
     m_pWindow->SetText(strTitle);
+    if (CRiverEsc::Instancia().AvisoDe(this))
+        RiverMostrar();
 }
 
 void CQuestionBox::SetMessage(const SString& strMsg)
 {
     m_strMsg = strMsg;
     m_pMessage->SetText(strMsg);
+    if (CRiverEsc::Instancia().AvisoDe(this))
+        RiverMostrar();
 }
 
 void CQuestionBox::AppendMessage(const SString& strMsg)
 {
     m_pMessage->SetText(SString(m_strMsg + strMsg));
+    if (CRiverEsc::Instancia().AvisoDe(this))
+        RiverMostrar();
 }
 
 void CQuestionBox::SetButton(unsigned int uiButton, const SString& strText)
@@ -154,10 +188,13 @@ void CQuestionBox::SetButton(unsigned int uiButton, const SString& strText)
 
     m_ButtonList[uiButton]->SetText(strText);
     m_ButtonList[uiButton]->SetVisible(true);
+    if (CRiverEsc::Instancia().AvisoDe(this))
+        RiverMostrar();
 }
 
 CGUIEdit* CQuestionBox::SetEditbox(unsigned int uiEditbox, const SString& strText)
 {
+    m_bRiverEdicao = true;
     m_uiActiveEditboxes = std::max(m_uiActiveEditboxes, uiEditbox + 1);
     while (m_EditList.size() < m_uiActiveEditboxes)
     {
@@ -198,14 +235,14 @@ void CQuestionBox::SetOnLineHelpOption(const SString& strTroubleLink)
 
 unsigned int CQuestionBox::PollButtons()
 {
-    if (!m_pWindow->IsVisible())
+    if (!IsVisible())
         return -1;
     return m_uiLastButton;
 }
 
 bool CQuestionBox::IsVisible()
 {
-    return m_pWindow->IsVisible();
+    return m_pWindow->IsVisible() || CRiverEsc::Instancia().AvisoDe(this);
 }
 
 bool CQuestionBox::OnButtonClick(CGUIElement* pElement)
@@ -213,13 +250,18 @@ bool CQuestionBox::OnButtonClick(CGUIElement* pElement)
     // For detecting startup problems
     WatchDogUserDidInteractWithMenu();
 
-    m_uiLastButton = reinterpret_cast<unsigned int>(pElement->GetUserData());
+    Clicou(reinterpret_cast<unsigned int>(pElement->GetUserData()));
+    return true;
+}
+
+void CQuestionBox::Clicou(unsigned int uiButton)
+{
+    m_uiLastButton = uiButton;
     if (m_Callback)
         m_Callback(m_CallbackParameter, m_uiLastButton);
 
     if (m_CallbackEdit && !m_EditList.empty())  // Just grab the first editbox for now
         m_CallbackEdit(m_CallbackParameter, m_uiLastButton, m_EditList[0]->GetText());
-    return true;
 }
 
 void CQuestionBox::SetAutoCloseOnConnect(bool bEnable)

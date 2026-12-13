@@ -11,6 +11,8 @@
 #pragma once
 
 #include <core/CWebBrowserEventsInterface.h>
+#include <deque>
+#include <functional>
 
 class CWebViewInterface;
 class CWebBrowserItem;
@@ -24,7 +26,21 @@ public:
 
     void Preparar();
     bool Definir(const char* szModo);
-    bool RecebeTeclado() const { return m_strModo == "pausa" || m_strModo == "menu"; }
+    bool RecebeTeclado() const { return m_bConsole || m_strModo == "pausa" || m_strModo == "menu"; }
+    bool Disponivel() const { return m_pView && m_pGUI && m_bPronto && !m_bFalhou; }
+    bool PrecisaCursor() const { return m_bConsole || m_pAvisoDono != nullptr; }
+
+    // Console (F8)
+    void Console(bool bAberto);
+    bool ConsoleAberto() const { return m_bConsole; }
+    void ConsoleLinha(const char* szTexto);
+    void ConsoleLimpar();
+
+    // Avisos e perguntas (um por vez; o dono identifica quem pediu)
+    bool Aviso(const void* pDono, const std::string& strTitulo, const std::string& strTexto, const std::vector<std::string>& botoes,
+               std::function<void(unsigned int)> aoClicar);
+    void AvisoFechar(const void* pDono);
+    bool AvisoDe(const void* pDono) const { return pDono && m_pAvisoDono == pDono; }
     void Pulso();
     void Jogadores(int iJogadores) { m_iJogadores = iJogadores; }
     bool Carregando(bool bAtivo, float fProgresso, const char* szTexto);
@@ -50,6 +66,7 @@ public:
 
 private:
     CRiverEsc() = default;
+    void Atualizar();
     void EnviarEstado();
     void EnviarConfig();
     void EnviarTeclas();
@@ -80,4 +97,14 @@ private:
 
     std::vector<std::pair<std::string, int>> m_resolucoes;
     std::list<std::vector<std::string>>      m_fila;
+
+    bool m_bVisivel = false;
+    bool m_bFoco = false;
+
+    bool                    m_bConsole = false;
+    std::deque<std::string> m_console;
+    size_t                  m_uiConsolePendentes = 0;
+
+    const void*                       m_pAvisoDono = nullptr;
+    std::function<void(unsigned int)> m_avisoClique;
 };
