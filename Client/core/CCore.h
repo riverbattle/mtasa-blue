@@ -298,6 +298,7 @@ public:
     uint GetCurrentRefreshRate() const { return m_uiCurrentRefreshRate; }
 
     void OnPostColorFilterRender() override;
+    void RiverJogadores(int iJogadores) override;
 
 private:
     void ApplyCoreInitSettings();

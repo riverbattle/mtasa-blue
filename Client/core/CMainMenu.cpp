@@ -15,6 +15,7 @@
 #include "CLanguageSelector.h"
 #include "CDiscordRichPresence.h"
 #include "CConnectManager.h"
+#include "CRiverEsc.h"
 
 #define NATIVE_RES_X 1280.0f
 #define NATIVE_RES_Y 1024.0f
@@ -342,6 +343,8 @@ CMainMenu::CMainMenu(CGUI* pManager)
 
 CMainMenu::~CMainMenu()
 {
+    CRiverEsc::Instancia().Destruir();
+
     auto destroyElement = [this](auto*& element)
     {
         if (!element)
@@ -483,6 +486,40 @@ void CMainMenu::Update()
             m_pMenuArea->SetVisible(!bEsconder);
             bRiverItensOcultos = bEsconder;
         }
+    }
+
+    // River Battle: dentro do jogo o ESC abre a tela propria (pagina desenhada pelo navegador embutido).
+    // Se a pagina nao estiver disponivel, o menu antigo continua aparecendo.
+    {
+        static bool bRiverOcultou = false;
+        CRiverEsc&  riverEsc = CRiverEsc::Instancia();
+        const bool  bNoJogo = m_bIsIngame && g_pCore->IsConnected();
+        const bool  bMenuAberto = (m_ucFade == FADE_IN || m_ucFade == FADE_VISIBLE);
+
+        if (bNoJogo)
+            riverEsc.Preparar();
+
+        const bool bRiver = riverEsc.Definir(bNoJogo && bMenuAberto && !m_Settings.IsVisible() && !m_QuestionBox.IsVisible() && !m_Credits.IsVisible());
+        if (bRiver)
+        {
+            m_pCanvas->SetVisible(false);
+            m_pBackground->SetVisible(false);
+            m_pFiller->SetVisible(false);
+            m_pFiller2->SetVisible(false);
+            bRiverOcultou = true;
+        }
+        else if (bRiverOcultou)
+        {
+            bRiverOcultou = false;
+            if (bMenuAberto)
+            {
+                m_pCanvas->SetVisible(true);
+                m_pBackground->SetVisible(true);
+                m_pFiller->SetVisible(true);
+                m_pFiller2->SetVisible(true);
+            }
+        }
+        riverEsc.Pulso();
     }
 
     // Get the game interface and the system state

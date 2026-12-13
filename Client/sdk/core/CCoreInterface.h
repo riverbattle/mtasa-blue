@@ -191,6 +191,9 @@ public:
     virtual void           SetLastConnectedServerName(const SString& strServerName) = 0;
 
     virtual void OnPostColorFilterRender() = 0;
+
+    // River Battle: o jogo informa ao nucleo quantos jogadores estao no servidor (tela do ESC)
+    virtual void RiverJogadores(int iJogadores) = 0;
 };
 
 class CClientTime

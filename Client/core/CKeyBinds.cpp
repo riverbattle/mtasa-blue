@@ -10,6 +10,7 @@
  *****************************************************************************/
 
 #include "StdInc.h"
+#include "CRiverEsc.h"
 #include <game/CGame.h>
 #include <game/CPed.h>
 #include <game/CPedIntelligence.h>
@@ -354,6 +355,8 @@ bool CKeyBinds::ProcessMessage(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPara
 
     if (g_pCore->IsWebCoreLoaded() && !m_pCore->IsMenuVisible() && !m_pCore->GetConsole()->IsVisible() && !m_pCore->IsChatInputEnabled())
         g_pCore->GetWebCore()->ProcessInputMessage(uMsg, wParam, lParam);
+    else if (g_pCore->IsWebCoreLoaded() && CRiverEsc::Instancia().Aberto())
+        g_pCore->GetWebCore()->ProcessInputMessage(uMsg, wParam, lParam);  // River Battle: teclado para a tela do ESC
 
     // Don't process Shift keys here, we have a hack for that
     if (wParam == 0x10 && (uMsg == WM_KEYDOWN || uMsg == WM_KEYUP || uMsg == WM_SYSKEYDOWN || uMsg == WM_SYSKEYUP))

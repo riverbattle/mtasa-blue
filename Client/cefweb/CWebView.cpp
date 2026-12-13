@@ -1252,7 +1252,13 @@ CefResourceRequestHandler::ReturnValue CWebView::OnBeforeResourceLoad(CefRefPtr<
         if (domain != "mta")
         {
             if (IsLocal())
+            {
+                // River Battle: as telas do jogo buscam a equipe e as fotos do Discord pelo site do River
+                if (domain == "jogueriver.pro" || domain == "cdn.discordapp.com")
+                    return RV_CONTINUE;
+
                 return RV_CANCEL;  // Block remote requests in local mode generally
+            }
 
             eURLState urlState = g_pCore->GetWebCore()->GetDomainState(domain, true);
             if (urlState != eURLState::WEBPAGE_ALLOWED)

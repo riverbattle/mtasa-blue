@@ -656,7 +656,7 @@
 
     <WidgetLook name="CGUI/Editbox">
         <PropertyDefinition name="ReadOnlyBGColour" initialValue="FFDFDFDF" />
-        <Property name="NormalTextColour" value="FF020104" />
+        <Property name="NormalTextColour" value="FFF3EFF2" />
         <Property name="SelectedTextColour" value="FFFFFFFF" />
         <Property name="ActiveSelectionColour" value="FFFF1178" />
         <Property name="InactiveSelectionColour" value="FF776F81" />
@@ -1411,8 +1411,8 @@
 
     <WidgetLook name="CGUI/MultiLineEditbox">
         <Property name="SelectionBrushImage" value="set:CGUI-Images image:GenericBrush" />
-        <Property name="NormalTextColour" value="FF020104" redrawOnWrite="true" />
-        <Property name="SelectedTextColour" value="FF020104" redrawOnWrite="true" />
+        <Property name="NormalTextColour" value="FFF3EFF2" redrawOnWrite="true" />
+        <Property name="SelectedTextColour" value="FFF3EFF2" redrawOnWrite="true" />
         <Property name="ActiveSelectionColour" value="FF9F9F9F" redrawOnWrite="true" />
         <Property name="InactiveSelectionColour" value="FF776F81" redrawOnWrite="true" />
         <NamedArea name="TextArea">
@@ -1984,7 +1984,7 @@
 
     <WidgetLook name="CGUI/ComboEditbox">
         <PropertyDefinition name="ReadOnlyBGColour" initialValue="FFDFDFDF" />
-        <Property name="NormalTextColour" value="FF020104" />
+        <Property name="NormalTextColour" value="FFF3EFF2" />
         <Property name="SelectedTextColour" value="FFFFFFFF" />
         <Property name="ActiveSelectionColour" value="FFFF1178" />
         <Property name="InactiveSelectionColour" value="FF776F81" />

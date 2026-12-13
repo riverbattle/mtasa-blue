@@ -1122,6 +1122,10 @@ void CClientGame::DoPulsePostFrame()
     m_pManager->DoRender();
     DoPulses();
 
+    // River Battle: contagem de jogadores para a tela do ESC
+    if (m_pPlayerManager)
+        g_pCore->RiverJogadores(m_pPlayerManager->Count());
+
     // If we're supposed to show netstat, draw them infront of everything else
     if (m_bShowNetstat)
     {

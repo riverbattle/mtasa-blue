@@ -18,3 +18,12 @@ O River Battle não é afiliado à equipe do Multi Theft Auto, à Rockstar Games
 ## Servidor
 
 O servidor precisa ser o deste fork (clientes do MTA oficial não entram nele, e este cliente não entra em servidores oficiais). No `mtaserver.conf`, use `<disableac>5,6,21</disableac>`, como indicado em `Shared/sdk/version.h`.
+
+## Tela do ESC (dezembro de 2026)
+
+- `Client/core/CRiverEsc.h` e `CRiverEsc.cpp`: tela própria do ESC dentro do jogo, uma página em `MTA/river/esc` desenhada pelo navegador embutido. Se a página faltar ou o navegador falhar, o menu antigo continua aparecendo
+- `Client/core/CMainMenu.cpp`: dentro do jogo o menu antigo dá lugar à tela nova
+- `Client/core/CKeyBinds.cpp`: teclado encaminhado para a tela nova enquanto ela está aberta
+- `Client/sdk/core/CCoreInterface.h`, `Client/core/CCore.*` e `Client/mods/deathmatch/logic/CClientGame.cpp`: o jogo informa ao núcleo a quantidade de jogadores
+- `Client/cefweb/CWebView.cpp`: páginas locais podem buscar dados em jogueriver.pro e fotos em cdn.discordapp.com
+- Skin River: caixas de texto e listas escuras com texto claro (console do F8)

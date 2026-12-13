@@ -32,6 +32,7 @@
 #include "CSteamClient.h"
 #include "CCrashDumpWriter.h"
 #include "FastFailCrashHandler/WerCrashHandler.h"
+#include "CRiverEsc.h"
 #include <river.h>
 
 using SharedUtil::CalcMTASAPath;
@@ -1912,6 +1913,11 @@ void CCore::UpdateRecentlyPlayed()
     }
     // Save our configuration file
     CCore::GetSingleton().SaveConfig();
+}
+
+void CCore::RiverJogadores(int iJogadores)
+{
+    CRiverEsc::Instancia().Jogadores(iJogadores);
 }
 
 void CCore::OnPostColorFilterRender()
