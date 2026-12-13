@@ -10,6 +10,7 @@
  *****************************************************************************/
 
 #include "StdInc.h"
+#include "CRiverEsc.h"
 #include <game/CGame.h>
 #include <dbt.h>
 
@@ -341,6 +342,8 @@ LRESULT CALLBACK CMessageLoopHook::ProcessMessage(HWND hwnd, UINT uMsg, WPARAM w
                     return true;
                 }
                 bWasCaptureKey = (pSettings->IsCapturingKey() && pSettings->ProcessMessage(uMsg, wParam, lParam));
+                if (!bWasCaptureKey)
+                    bWasCaptureKey = CRiverEsc::Instancia().Capturar(uMsg, wParam, lParam);  // River Battle: troca de tecla pela tela propria
                 if (!bWasCaptureKey)
                 {
                     // If Escape is pressed and we're playing ingame, we show/hide the menu

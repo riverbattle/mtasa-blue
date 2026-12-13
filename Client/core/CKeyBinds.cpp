@@ -355,7 +355,7 @@ bool CKeyBinds::ProcessMessage(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lPara
 
     if (g_pCore->IsWebCoreLoaded() && !m_pCore->IsMenuVisible() && !m_pCore->GetConsole()->IsVisible() && !m_pCore->IsChatInputEnabled())
         g_pCore->GetWebCore()->ProcessInputMessage(uMsg, wParam, lParam);
-    else if (g_pCore->IsWebCoreLoaded() && CRiverEsc::Instancia().Aberto())
+    else if (g_pCore->IsWebCoreLoaded() && CRiverEsc::Instancia().RecebeTeclado())
         g_pCore->GetWebCore()->ProcessInputMessage(uMsg, wParam, lParam);  // River Battle: teclado para a tela do ESC
 
     // Don't process Shift keys here, we have a hack for that

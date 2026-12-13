@@ -3,7 +3,8 @@
  *  PROJECT:     River Battle (baseado no Multi Theft Auto)
  *  LICENSE:     See LICENSE in the top level directory
  *  FILE:        core/CRiverEsc.h
- *  PURPOSE:     Tela do ESC do River Battle, desenhada pelo navegador embutido
+ *  PURPOSE:     Telas do River Battle desenhadas pelo navegador embutido:
+ *               abertura, menu, carregamento e pausa (ESC)
  *
  *****************************************************************************/
 
@@ -14,6 +15,7 @@
 class CWebViewInterface;
 class CWebBrowserItem;
 class CGUIWebBrowser;
+struct SBindableKey;
 
 class CRiverEsc : public CWebBrowserEventsInterface
 {
@@ -21,10 +23,13 @@ public:
     static CRiverEsc& Instancia();
 
     void Preparar();
-    bool Definir(bool bAberto);
-    bool Aberto() const { return m_bAberto; }
+    bool Definir(const char* szModo);
+    bool RecebeTeclado() const { return m_strModo == "pausa" || m_strModo == "menu"; }
     void Pulso();
     void Jogadores(int iJogadores) { m_iJogadores = iJogadores; }
+    bool Carregando(bool bAtivo, float fProgresso, const char* szTexto);
+    bool CarregandoAtivo() const { return m_bCarregando; }
+    bool Capturar(UINT uMsg, WPARAM wParam, LPARAM lParam);
     void Destruir();
 
     void Events_OnCreated() override {}
@@ -46,6 +51,11 @@ public:
 private:
     CRiverEsc() = default;
     void EnviarEstado();
+    void EnviarConfig();
+    void EnviarTeclas();
+    void Executar(const std::vector<std::string>& args);
+    void AplicarConfig(const std::string& strChave, const std::string& strValor);
+    void AplicarTecla(const std::string& strId, int iPosicao, const SBindableKey* pTecla);
 
     CWebViewInterface* m_pView = nullptr;
     CWebBrowserItem*   m_pItem = nullptr;
@@ -53,10 +63,21 @@ private:
     bool               m_bTentou = false;
     bool               m_bPronto = false;
     bool               m_bFalhou = false;
-    bool               m_bAberto = false;
+    std::string        m_strModo;
     int                m_iJogadores = 0;
     int                m_iQuadros = 0;
     int                m_iFPS = 0;
     unsigned long      m_ulUltimoEnvio = 0;
-    std::string        m_strAcao;
+
+    bool        m_bCarregando = false;
+    float       m_fProgresso = 0.0f;
+    std::string m_strCarregando;
+
+    bool          m_bCapturando = false;
+    unsigned long m_ulCaptura = 0;
+    std::string   m_strCapturaId;
+    int           m_iCapturaPosicao = 0;
+
+    std::vector<std::pair<std::string, int>> m_resolucoes;
+    std::list<std::vector<std::string>>      m_fila;
 };

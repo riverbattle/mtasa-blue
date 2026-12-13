@@ -299,6 +299,7 @@ public:
 
     void OnPostColorFilterRender() override;
     void RiverJogadores(int iJogadores) override;
+    bool RiverCarregando(bool bAtivo, float fProgresso, const char* szTexto) override;
 
 private:
     void ApplyCoreInitSettings();

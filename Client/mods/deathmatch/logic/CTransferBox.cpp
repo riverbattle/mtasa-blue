@@ -96,6 +96,8 @@ void CTransferBox::Hide()
     UpdateWindowVisibility();
 
     m_downloadTotalSize = 0;
+    m_riverProgresso = 0.0f;
+    m_riverTexto.clear();
 }
 
 void CTransferBox::SetDownloadProgress(uint64_t downloadedSizeTotal)
@@ -105,6 +107,11 @@ void CTransferBox::SetDownloadProgress(uint64_t downloadedSizeTotal)
     SString progress = m_titleProgressPrefix + " " + SString(_("%s of %s"), current.c_str(), total.c_str());
     m_window->SetText(progress.c_str());
     m_progressBar->SetProgress(static_cast<float>(static_cast<double>(downloadedSizeTotal) / m_downloadTotalSize));
+
+    // River Battle: a tela propria de carregamento mostra o andamento
+    m_riverProgresso = m_downloadTotalSize ? static_cast<float>(static_cast<double>(downloadedSizeTotal) / m_downloadTotalSize) : 0.0f;
+    m_riverTexto = SString("%s de %s", current.c_str(), total.c_str());
+    UpdateWindowVisibility();
 }
 
 void CTransferBox::DoPulse()
@@ -151,5 +158,8 @@ bool CTransferBox::SetAlwaysVisible(bool visible)
 void CTransferBox::UpdateWindowVisibility() const
 {
     bool visible = m_visible.all() || (m_visible[TB_VISIBILITY_MTA] && m_alwaysVisible);
-    m_window->SetVisible(visible);
+
+    // River Battle: quando a tela propria de carregamento esta disponivel, a caixa antiga nao aparece
+    const bool bRiver = g_pCore->RiverCarregando(visible, m_riverProgresso, m_riverTexto.c_str());
+    m_window->SetVisible(visible && !bRiver);
 }

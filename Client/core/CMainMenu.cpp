@@ -16,6 +16,7 @@
 #include "CDiscordRichPresence.h"
 #include "CConnectManager.h"
 #include "CRiverEsc.h"
+#include "CModManager.h"
 
 #define NATIVE_RES_X 1280.0f
 #define NATIVE_RES_Y 1024.0f
@@ -467,6 +468,7 @@ void CMainMenu::Update()
 
     // River Battle: ao abrir o jogo aparecem so a arte e o logo, sem itens de menu, ate a conexao terminar.
     // Se a conexao falhar (ou nem comecar em 15 segundos) os itens voltam, para o jogador poder sair.
+    bool bRiverAbertura = false;
     if (!m_bIsIngame)
     {
         static const unsigned long ulRiverInicio = GetTickCount32();
@@ -474,7 +476,7 @@ void CMainMenu::Update()
         static bool                bRiverItensOcultos = false;
 
         CConnectManager* pConnect = CCore::GetSingleton().GetConnectManager();
-        const bool       bConectando = (pConnect && pConnect->IsConnecting()) || g_pCore->IsConnected();
+        const bool       bConectando = (pConnect && pConnect->IsConnecting()) || g_pCore->IsConnected() || CModManager::GetSingleton().IsLoaded();
         if (bConectando)
             bRiverViuConexao = true;
 
@@ -486,21 +488,40 @@ void CMainMenu::Update()
             m_pMenuArea->SetVisible(!bEsconder);
             bRiverItensOcultos = bEsconder;
         }
+        bRiverAbertura = bEsconder;
     }
 
-    // River Battle: dentro do jogo o ESC abre a tela propria (pagina desenhada pelo navegador embutido).
-    // Se a pagina nao estiver disponivel, o menu antigo continua aparecendo.
+    // River Battle: as telas proprias (pagina desenhada pelo navegador embutido) tomam o lugar do menu:
+    // abertura enquanto conecta, menu quando esta fora do servidor, carregamento durante o download e pausa no ESC.
+    // Se a pagina nao estiver disponivel, as telas antigas continuam aparecendo.
     {
-        static bool bRiverOcultou = false;
-        CRiverEsc&  riverEsc = CRiverEsc::Instancia();
-        const bool  bNoJogo = m_bIsIngame && g_pCore->IsConnected();
-        const bool  bMenuAberto = (m_ucFade == FADE_IN || m_ucFade == FADE_VISIBLE);
+        static bool          bRiverOcultou = false;
+        static bool          bRiverConectado = false;
+        static unsigned long ulRiverEntrou = 0;
+        CRiverEsc&           riverEsc = CRiverEsc::Instancia();
+        const bool           bNoJogo = m_bIsIngame && g_pCore->IsConnected();
+        const bool           bMenuAberto = (m_ucFade == FADE_IN || m_ucFade == FADE_VISIBLE);
+        const bool           bJanelas = m_Settings.IsVisible() || m_QuestionBox.IsVisible() || m_Credits.IsVisible();
 
+        if (bNoJogo && !bRiverConectado)
+            ulRiverEntrou = GetTickCount32();
+        bRiverConectado = bNoJogo;
+
+        riverEsc.Preparar();
+
+        const char* szModo = "";
         if (bNoJogo)
-            riverEsc.Preparar();
+        {
+            if (bMenuAberto)
+                szModo = bJanelas ? "" : "pausa";
+            else if (riverEsc.CarregandoAtivo() || GetTickCount32() - ulRiverEntrou < 2500)
+                szModo = "carregando";
+        }
+        else if (bMenuAberto && !bJanelas)
+            szModo = bRiverAbertura ? "abertura" : "menu";
 
-        const bool bRiver = riverEsc.Definir(bNoJogo && bMenuAberto && !m_Settings.IsVisible() && !m_QuestionBox.IsVisible() && !m_Credits.IsVisible());
-        if (bRiver)
+        const bool bRiver = riverEsc.Definir(szModo);
+        if (bRiver && bMenuAberto)
         {
             m_pCanvas->SetVisible(false);
             m_pBackground->SetVisible(false);

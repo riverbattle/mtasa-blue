@@ -27,3 +27,7 @@ O servidor precisa ser o deste fork (clientes do MTA oficial não entram nele, e
 - `Client/sdk/core/CCoreInterface.h`, `Client/core/CCore.*` e `Client/mods/deathmatch/logic/CClientGame.cpp`: o jogo informa ao núcleo a quantidade de jogadores
 - `Client/cefweb/CWebView.cpp`: páginas locais podem buscar dados em jogueriver.pro e fotos em cdn.discordapp.com
 - Skin River: caixas de texto e listas escuras com texto claro (console do F8)
+- `Client/core/CRiverEsc.*` passou a cuidar também da abertura, do menu fora do servidor e do carregamento, e aplica as opções e as trocas de tecla pedidas pela página
+- `Client/core/CMessageLoopHook.cpp`: captura da tecla nova na troca de teclas
+- `Client/mods/deathmatch/logic/CTransferBox.*`: o andamento do download vai para a tela própria de carregamento
+- `Client/mods/deathmatch/logic/CPacketHandler.cpp`: aviso de entrada no chat com a marca do River Battle

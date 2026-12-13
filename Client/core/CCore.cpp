@@ -1920,6 +1920,11 @@ void CCore::RiverJogadores(int iJogadores)
     CRiverEsc::Instancia().Jogadores(iJogadores);
 }
 
+bool CCore::RiverCarregando(bool bAtivo, float fProgresso, const char* szTexto)
+{
+    return CRiverEsc::Instancia().Carregando(bAtivo, fProgresso, szTexto);
+}
+
 void CCore::OnPostColorFilterRender()
 {
     if (!CGraphics::GetSingleton().HasLine3DPostFXQueueItems() && !CGraphics::GetSingleton().HasPrimitive3DPostFXQueueItems())

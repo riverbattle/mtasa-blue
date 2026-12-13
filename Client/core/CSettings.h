@@ -76,6 +76,7 @@ enum
 class CSettings
 {
     friend class CCore;
+    friend class CRiverEsc;  // River Battle: as telas proprias aplicam volume pelas mesmas funcoes
 
 public:
     CSettings();

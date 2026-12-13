@@ -194,6 +194,9 @@ public:
 
     // River Battle: o jogo informa ao nucleo quantos jogadores estao no servidor (tela do ESC)
     virtual void RiverJogadores(int iJogadores) = 0;
+
+    // River Battle: o jogo informa o download dos arquivos do servidor. Devolve true quando a tela propria cuida de mostrar
+    virtual bool RiverCarregando(bool bAtivo, float fProgresso, const char* szTexto) = 0;
 };
 
 class CClientTime

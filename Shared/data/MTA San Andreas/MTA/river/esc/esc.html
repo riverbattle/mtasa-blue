@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="fontes.css">
 <link rel="stylesheet" href="esc.css">
 </head>
-<body>
+<body data-modo="pausa">
 <header class="top">
   <div class="brand"><img src="img/r.png" alt=""><b>RIVER <i>BATTLE</i></b></div>
   <nav class="nav">
@@ -16,8 +16,8 @@
     <button data-tela="equipe">Equipe</button>
   </nav>
   <div class="right">
-    <div class="coin"><small>PING</small><span id="ping">0</span></div>
-    <div class="coin"><small>FPS</small><span id="fps">0</span></div>
+    <div class="coin so-pausa"><small>PING</small><span id="ping">0</span></div>
+    <div class="coin so-pausa"><small>FPS</small><span id="fps">0</span></div>
     <div class="user"><img src="img/r.png" alt=""><span id="apelido">Jogador</span></div>
   </div>
 </header>
@@ -27,15 +27,20 @@
   <section class="hero" data-tela="inicio">
     <div class="art"></div><div class="grain"></div>
     <div class="copy">
-      <div class="eyebrow">Jogo em pausa</div>
+      <div class="eyebrow" id="hero-sub">Jogo em pausa</div>
       <h1><span>River</span><span class="rosa">Battle</span></h1>
       <div class="cta">
-        <button class="btn big" data-acao="continuar"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg>Continuar</button>
-        <button class="btn big ghost" data-acao="desconectar">Desconectar</button>
+        <button class="btn big so-pausa" data-acao="continuar"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg>Continuar</button>
+        <button class="btn big so-menu" data-acao="jogar"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg>Jogar</button>
+        <button class="btn big ghost so-pausa" data-acao="desconectar">Desconectar</button>
         <button class="btn big ghost" data-acao="sair">Sair do jogo</button>
       </div>
     </div>
-    <div class="hero-foot">
+    <div class="carga">
+      <div class="carga-linha"><span id="carga-texto"></span><b id="carga-pct"></b></div>
+      <div class="carga-barra" id="carga-barra"><i></i></div>
+    </div>
+    <div class="hero-foot so-pausa">
       <div><b id="st-jogadores">0</b><span>Jogando agora</span></div>
       <div><b id="st-ping">0 ms</b><span>Ping</span></div>
     </div>
@@ -61,11 +66,11 @@
 
       <div>
         <div class="painel" data-grupo="video">
-          <h3>Vídeo <small>ALGUMAS OPÇÕES VALEM NA PRÓXIMA ABERTURA</small></h3>
-          <div class="campo"><label>Modo de tela</label><div class="seg" data-cfg="tela"><button data-v="cheia">Tela cheia</button><button data-v="borda" class="on">Sem borda</button><button data-v="janela">Janela</button></div></div>
-          <div class="campo"><label>Resolução</label><div class="sel" data-cfg="resolucao" data-opcoes="1920 x 1080|1600 x 900|1366 x 768|1280 x 720" data-v="1920 x 1080"></div></div>
+          <h3>Vídeo</h3>
+          <div class="campo"><label>Modo de tela<small>Vale na próxima vez que abrir o jogo</small></label><div class="seg" data-cfg="tela"><button data-v="cheia">Tela cheia</button><button data-v="borda" class="on">Sem borda</button><button data-v="janela">Janela</button></div></div>
+          <div class="campo"><label>Resolução<small>Vale na próxima vez que abrir o jogo</small></label><div class="sel" data-cfg="resolucao" data-opcoes="1920 x 1080|1600 x 900|1366 x 768|1280 x 720" data-v="1920 x 1080"></div></div>
           <div class="campo"><label>Limite de FPS</label><div class="seg" data-cfg="fps"><button data-v="60">60</button><button data-v="100">100</button><button data-v="144" class="on">144</button><button data-v="240">240</button><button data-v="0">Livre</button></div></div>
-          <div class="campo"><label>Campo de visão</label><div class="v"><input type="range" min="70" max="100" value="85" data-cfg="fov"><b>85</b></div></div>
+          <div class="campo"><label>Campo de visão</label><div class="v"><input type="range" min="70" max="90" step="5" value="70" data-cfg="fov"><b>70</b></div></div>
           <div class="campo"><label>Distância de visão</label><div class="v"><input type="range" min="0" max="100" value="70" data-cfg="distancia" data-sufixo="%"><b>70%</b></div></div>
           <div class="campo"><label>Grama<small>Desligar ajuda no FPS e na visão de quem está deitado</small></label><div class="v"><button class="liga on" data-cfg="grama"><i></i><span></span></button></div></div>
           <div class="campo"><label>Sombras dinâmicas</label><div class="v"><button class="liga" data-cfg="sombras"><i></i><span></span></button></div></div>
@@ -99,7 +104,7 @@
           <div class="campo"><label>Nome no jogo<small>De 1 a 22 letras ou números, sem espaços</small></label><input type="text" maxlength="22" value="Jogador" data-cfg="nick" spellcheck="false"></div>
         </div>
 
-        <div class="barra"><p id="cfg-msg">As mudanças são aplicadas na hora quando o jogo permite</p><button class="btn" data-acao="salvar">Salvar</button></div>
+        <div class="barra"><p id="cfg-msg">As mudanças valem na hora e ficam salvas</p></div>
       </div>
     </div>
   </section>
@@ -107,8 +112,8 @@
   <!-- CONTROLES -->
   <section class="pag" data-tela="teclas" hidden>
     <div class="head"><div class="eyebrow">Controles</div><h2>Teclas do jogo</h2></div>
-    <div class="teclas" id="teclas"></div>
-    <div class="barra"><p id="tec-msg">Clique numa tecla e aperte a nova. ESC cancela</p><button class="btn ghost" data-acao="teclas-padrao">Voltar ao padrão</button></div>
+    <div id="teclas"></div>
+    <div class="barra"><p id="tec-msg">Clique numa tecla e aperte a nova. ESC cancela e Backspace limpa</p><button class="btn ghost" data-acao="teclas-padrao">Voltar ao padrão</button></div>
   </section>
 
   <!-- EQUIPE -->

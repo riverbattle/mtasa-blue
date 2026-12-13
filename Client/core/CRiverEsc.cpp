@@ -3,11 +3,13 @@
  *  PROJECT:     River Battle (baseado no Multi Theft Auto)
  *  LICENSE:     See LICENSE in the top level directory
  *  FILE:        core/CRiverEsc.cpp
- *  PURPOSE:     Tela do ESC do River Battle, desenhada pelo navegador embutido
+ *  PURPOSE:     Telas do River Battle desenhadas pelo navegador embutido:
+ *               abertura, menu, carregamento e pausa (ESC)
  *
  *  A pagina fica em MTA/river/esc (esc.html). Ela fala com o jogo por
- *  mta.triggerEvent("river", acao) e recebe os dados por riverEstado({...}).
- *  Se a pagina nao existir ou o navegador falhar, o menu antigo continua valendo.
+ *  mta.triggerEvent("river", acao, ...) e recebe os dados por riverModo,
+ *  riverEstado, riverConfig e riverTeclas.
+ *  Se a pagina nao existir ou o navegador falhar, as telas antigas continuam valendo.
  *
  *****************************************************************************/
 
@@ -15,16 +17,28 @@
 #include "CRiverEsc.h"
 #include "CGUI.h"
 #include "CCommands.h"
+#include "CSettings.h"
+#include "CModManager.h"
+#include <game/CGame.h>
+#include <game/CSettings.h>
+#include <game/CControllerConfigManager.h>
 #include <core/CWebCoreInterface.h>
 #include <core/CWebViewInterface.h>
 #include <core/CRenderItemManagerInterface.h>
+#include <river.h>
 
 namespace
 {
     const char* const RIVER_ESC_PASTA = "MTA/river/esc";
     const char* const RIVER_ESC_URL = "http://mta/local/esc.html";
 
-    SString RiverTextoJS(const SString& strTexto)
+    const char* const RIVER_CONTROLES[] = {"fire",        "aim_weapon",    "next_weapon",  "previous_weapon",   "forwards",           "backwards",
+                                           "left",        "right",         "jump",         "sprint",            "crouch",             "walk",
+                                           "enter_exit",  "action",        "look_behind",  "change_camera",     "zoom_in",            "zoom_out",
+                                           "accelerate",  "brake_reverse", "vehicle_left", "vehicle_right",     "handbrake",          "horn",
+                                           "vehicle_fire", "vehicle_secondary_fire", "vehicle_look_left", "vehicle_look_right", "vehicle_look_behind"};
+
+    SString RiverTextoJS(const std::string& strTexto)
     {
         SString strSaida;
         for (const char c : strTexto)
@@ -40,6 +54,32 @@ namespace
                 strSaida += c;
         }
         return strSaida;
+    }
+
+    bool RiverComandoPadrao(const std::string& strComando, const std::string& strArgumentos)
+    {
+        if (strComando == "chatbox")
+            return strArgumentos == "chatboxsay" || strArgumentos.compare(0, 7, "teamsay") == 0;
+        if (strComando == "voiceptt")
+            return strArgumentos == "1";
+        return strComando == "screenshot" || strComando == "enter_passenger";
+    }
+
+    std::string RiverIdComando(const CCommandBind* pBind)
+    {
+        return "cmd:" + pBind->command + "|" + pBind->arguments + "|" + pBind->resource;
+    }
+
+    bool RiverComandoListado(const CCommandBind* pBind)
+    {
+        if (!pBind || pBind->isBeingDeleted || !pBind->isActive || !pBind->triggerState || !pBind->boundKey)
+            return false;
+        return !pBind->resource.empty() || RiverComandoPadrao(pBind->command, pBind->arguments);
+    }
+
+    int RiverPorcento(float fValor)
+    {
+        return static_cast<int>(std::max(0.0f, std::min(1.0f, fValor)) * 100.0f + 0.5f);
     }
 }
 
@@ -91,16 +131,22 @@ void CRiverEsc::Preparar()
         m_pGUI->LoadFromWebView(m_pView);
         m_pGUI->SetFrameEnabled(false);
         m_pGUI->SetVisible(false);
+
+        // Fica acima das janelas dos scripts e abaixo do console e dos avisos do jogo
+        m_pGUI->SetAlwaysOnTop(true);
+        m_pGUI->MoveToBack();
+        m_pGUI->SetZOrderingEnabled(false);
     }
 }
 
 void CRiverEsc::Destruir()
 {
-    m_bAberto = false;
+    m_strModo.clear();
     m_bPronto = false;
     m_bFalhou = false;
     m_bTentou = false;
-    m_strAcao.clear();
+    m_bCapturando = false;
+    m_fila.clear();
 
     if (m_pView)
         m_pView->ClearWebBrowserEvents(this);
@@ -126,33 +172,53 @@ void CRiverEsc::Destruir()
     }
 }
 
-bool CRiverEsc::Definir(bool bAberto)
+bool CRiverEsc::Definir(const char* szModo)
 {
+    std::string strModo = szModo ? szModo : "";
     if (!m_pView || !m_pGUI || !m_bPronto || m_bFalhou)
-        bAberto = false;
+        strModo.clear();
 
-    if (bAberto == m_bAberto)
-        return m_bAberto;
+    if (strModo == m_strModo)
+        return !m_strModo.empty();
 
-    m_bAberto = bAberto;
+    m_strModo = strModo;
+    m_bCapturando = false;
     if (!m_pView || !m_pGUI)
         return false;
 
-    m_pGUI->SetVisible(bAberto);
-    if (bAberto)
+    m_pGUI->SetVisible(!strModo.empty());
+    m_pView->SetRenderingPaused(strModo.empty());
+
+    if (strModo.empty())
     {
-        m_iQuadros = 0;
-        m_ulUltimoEnvio = GetTickCount32();
-        m_pGUI->BringToFront();
+        m_pView->Focus(false);
+        return false;
+    }
+
+    m_pView->ExecuteJavascript(SString("if (window.riverModo) riverModo(\"%s\");", strModo.c_str()));
+    m_iQuadros = 0;
+    m_ulUltimoEnvio = GetTickCount32();
+    EnviarEstado();
+
+    if (RecebeTeclado())
+    {
         m_pGUI->Activate();
         m_pView->Focus(true);
-        m_pView->ExecuteJavascript("if (window.riverAbrir) riverAbrir();");
-        EnviarEstado();
+        EnviarConfig();
+        EnviarTeclas();
     }
     else
         m_pView->Focus(false);
 
-    return m_bAberto;
+    return true;
+}
+
+bool CRiverEsc::Carregando(bool bAtivo, float fProgresso, const char* szTexto)
+{
+    m_bCarregando = bAtivo;
+    m_fProgresso = std::max(0.0f, std::min(1.0f, fProgresso));
+    m_strCarregando = szTexto ? szTexto : "";
+    return m_pView && m_pGUI && m_bPronto && !m_bFalhou;
 }
 
 void CRiverEsc::EnviarEstado()
@@ -160,39 +226,474 @@ void CRiverEsc::EnviarEstado()
     if (!m_pView)
         return;
 
-    SString strApelido;
+    std::string strApelido;
     CVARS_GET("nick", strApelido);
 
     int iPing = 0;
     if (g_pCore->IsConnected() && g_pCore->GetNetwork())
         iPing = g_pCore->GetNetwork()->GetPing();
 
-    m_pView->ExecuteJavascript(SString("if (window.riverEstado) riverEstado({ apelido: \"%s\", ping: %d, fps: %d, jogadores: %d });", *RiverTextoJS(strApelido),
-                                       iPing, m_iFPS, m_iJogadores));
+    m_pView->ExecuteJavascript(SString("if (window.riverEstado) riverEstado({ apelido: \"%s\", ping: %d, fps: %d, jogadores: %d, baixando: %s, progresso: %d, "
+                                       "carga: \"%s\" });",
+                                       *RiverTextoJS(strApelido), iPing, m_iFPS, m_iJogadores, m_bCarregando ? "true" : "false",
+                                       static_cast<int>(m_fProgresso * 1000.0f), *RiverTextoJS(m_strCarregando)));
+}
+
+void CRiverEsc::EnviarConfig()
+{
+    if (!m_pView || !g_pCore->GetGame())
+        return;
+
+    CGameSettings* pJogo = g_pCore->GetGame()->GetSettings();
+    if (!pJogo)
+        return;
+
+    int iFPS = 0, iFov = 70, iLinhas = 10;
+    CVARS_GET("fps_limit", iFPS);
+    CVARS_GET("fov", iFov);
+    CVARS_GET("chat_lines", iLinhas);
+
+    bool bSombras = false, bVertical = false, bInverter = false, bContorno = false;
+    CVARS_GET("dynamic_ped_shadows", bSombras);
+    CVARS_GET("use_mouse_sensitivity_for_aiming", bVertical);
+    CVARS_GET("invert_mouse", bInverter);
+    CVARS_GET("chat_text_outline", bContorno);
+
+    float fGeral = 1.0f, fEfeitos = 1.0f, fRadio = 0.0f, fServidor = 1.0f, fVoz = 1.0f;
+    CVARS_GET("mastervolume", fGeral);
+    CVARS_GET("sfxvolume", fEfeitos);
+    CVARS_GET("radiovolume", fRadio);
+    CVARS_GET("mtavolume", fServidor);
+    CVARS_GET("voicevolume", fVoz);
+
+    CVector2D vecChat(1.0f, 1.0f);
+    CVARS_GET("chat_scale", vecChat);
+
+    std::string strApelido;
+    CVARS_GET("nick", strApelido);
+
+    // Modo de tela e resolucoes (valem na proxima abertura do jogo)
+    int  iModo = 0, iEstilo = 0;
+    bool bJanela = false, bMinimizar = false;
+    GetVideoModeManager()->GetNextVideoMode(iModo, bJanela, bMinimizar, iEstilo);
+    const char* szTela = bJanela ? "janela" : (iEstilo == FULLSCREEN_STANDARD ? "cheia" : "borda");
+
+    m_resolucoes.clear();
+    SString strLista, strAtual;
+    VideoMode atual{};
+    const bool bTemAtual = pJogo->GetVideoModeInfo(&atual, iModo) != nullptr;
+    const unsigned int uiModos = pJogo->GetNumVideoModes();
+    for (unsigned int i = 0; i < uiModos; i++)
+    {
+        VideoMode info{};
+        if (!pJogo->GetVideoModeInfo(&info, i))
+            continue;
+        if (info.width < 800 || info.height < 600 || info.depth != 32 || !(info.flags & rwVIDEOMODEEXCLUSIVE))
+            continue;
+        if (pJogo->IsUnsafeResolution(info.width, info.height))
+            continue;
+
+        const std::string strNome = SString("%d x %d", info.width, info.height);
+        bool              bRepetida = false;
+        for (const auto& item : m_resolucoes)
+            if (item.first == strNome)
+                bRepetida = true;
+        if (bRepetida)
+            continue;
+
+        m_resolucoes.emplace_back(strNome, static_cast<int>(i));
+        if (bTemAtual && atual.width == info.width && atual.height == info.height)
+            strAtual = strNome;
+    }
+    for (auto it = m_resolucoes.rbegin(); it != m_resolucoes.rend(); ++it)
+    {
+        if (!strLista.empty())
+            strLista += ", ";
+        strLista += SString("\"%s\"", it->first.c_str());
+    }
+
+    m_pView->ExecuteJavascript(
+        SString("if (window.riverConfig) riverConfig({ fps: %d, fov: %d, distancia: %d, grama: %s, sombras: %s, mastervolume: %d, sfxvolume: %d, "
+                "radiovolume: %d, mtavolume: %d, voicevolume: %d, sensibilidade: %d, sens_vertical: %s, inverter: %s, chat_lines: %d, chat_scale: %d, "
+                "chat_text_outline: %s, nick: \"%s\", tela: \"%s\", resolucao: \"%s\", resolucoes: [%s] });",
+                iFPS, iFov, RiverPorcento((pJogo->GetDrawDistance() - 0.925f) / 0.875f), pJogo->IsGrassEnabled() ? "true" : "false",
+                bSombras ? "true" : "false", RiverPorcento(fGeral), RiverPorcento(fEfeitos), RiverPorcento(fRadio), RiverPorcento(fServidor),
+                RiverPorcento(fVoz), RiverPorcento(pJogo->GetMouseSensitivity()), bVertical ? "true" : "false", bInverter ? "true" : "false", iLinhas,
+                static_cast<int>(vecChat.fX * 100.0f + 0.5f), bContorno ? "true" : "false", *RiverTextoJS(strApelido), szTela, strAtual.c_str(),
+                strLista.c_str()));
+}
+
+void CRiverEsc::EnviarTeclas()
+{
+    if (!m_pView)
+        return;
+
+    CKeyBindsInterface* pTeclas = g_pCore->GetKeyBinds();
+    if (!pTeclas)
+        return;
+
+    SString strControles;
+    for (const char* szControle : RIVER_CONTROLES)
+    {
+        SBindableGTAControl* pControle = pTeclas->GetBindableFromControl(szControle);
+        if (!pControle)
+            continue;
+
+        std::list<CGTAControlBind*> lista;
+        pTeclas->GetBoundControls(pControle, lista);
+
+        SString strNomes;
+        for (CGTAControlBind* pBind : lista)
+        {
+            if (!pBind || !pBind->boundKey)
+                continue;
+            if (!strNomes.empty())
+                strNomes += ", ";
+            strNomes += SString("\"%s\"", *RiverTextoJS(pBind->boundKey->szKey));
+        }
+
+        if (!strControles.empty())
+            strControles += ", ";
+        strControles += SString("\"%s\": [%s]", szControle, strNomes.c_str());
+    }
+
+    // Comandos: os do proprio jogo (chat, voz, foto) e os que os scripts do servidor criaram
+    std::vector<std::string> ids;
+    std::vector<SString>     linhas;
+    for (auto it = pTeclas->begin(); it != pTeclas->end(); ++it)
+    {
+        CKeyBind* pBase = it->get();
+        if (!pBase || pBase->type != KeyBindType::COMMAND)
+            continue;
+
+        const CCommandBind* pBind = static_cast<const CCommandBind*>(pBase);
+        if (!RiverComandoListado(pBind))
+            continue;
+
+        const std::string strId = RiverIdComando(pBind);
+        const SString     strTecla("\"%s\"", *RiverTextoJS(pBind->boundKey->szKey));
+
+        bool bAchou = false;
+        for (size_t i = 0; i < ids.size(); i++)
+        {
+            if (ids[i] == strId)
+            {
+                linhas[i] += ", " + strTecla;
+                bAchou = true;
+                break;
+            }
+        }
+        if (bAchou || ids.size() >= 60)
+            continue;
+
+        ids.push_back(strId);
+        linhas.push_back(SString("{ id: \"%s\", comando: \"%s\", argumentos: \"%s\", recurso: \"%s\", teclas: [%s", *RiverTextoJS(strId),
+                                 *RiverTextoJS(pBind->command), *RiverTextoJS(pBind->arguments), *RiverTextoJS(pBind->resource), strTecla.c_str()));
+    }
+
+    SString strComandos;
+    for (const SString& strLinha : linhas)
+    {
+        if (!strComandos.empty())
+            strComandos += ", ";
+        strComandos += strLinha + "] }";
+    }
+
+    m_pView->ExecuteJavascript(SString("if (window.riverTeclas) riverTeclas({ controles: { %s }, comandos: [%s] });", strControles.c_str(), strComandos.c_str()));
+}
+
+void CRiverEsc::AplicarConfig(const std::string& strChave, const std::string& strValor)
+{
+    if (!g_pCore->GetGame())
+        return;
+
+    CGameSettings*            pJogo = g_pCore->GetGame()->GetSettings();
+    CControllerConfigManager* pControle = g_pCore->GetGame()->GetControllerConfigManager();
+    CSettings*                pJanela = CLocalGUI::GetSingleton().GetMainMenu() ? CLocalGUI::GetSingleton().GetMainMenu()->GetSettingsWindow() : nullptr;
+    if (!pJogo || !pControle || !pJanela)
+        return;
+
+    const int   iValor = atoi(strValor.c_str());
+    const bool  bValor = (strValor == "1" || strValor == "true");
+    const float fParte = std::max(0, std::min(100, iValor)) / 100.0f;
+
+    if (strChave == "fps")
+    {
+        CVARS_SET("fps_limit", std::max(0, std::min(1000, iValor)));
+        CClientVariables::GetSingleton().ValidateValues();
+        int iFPS = 0;
+        CVARS_GET("fps_limit", iFPS);
+        g_pCore->GetFPSLimiter()->SetUserDefinedFPS(static_cast<std::uint16_t>(iFPS));
+    }
+    else if (strChave == "fov")
+    {
+        CVARS_SET("fov", std::max(70, std::min(100, iValor)));
+        pJogo->UpdateFieldOfViewFromSettings();
+    }
+    else if (strChave == "distancia")
+        pJogo->SetDrawDistance(fParte * 0.875f + 0.925f);
+    else if (strChave == "grama")
+    {
+        CVARS_SET("grass", bValor);
+        pJogo->SetGrassEnabled(bValor);
+    }
+    else if (strChave == "sombras")
+    {
+        CVARS_SET("dynamic_ped_shadows", bValor);
+        pJogo->SetDynamicPedShadowsEnabled(bValor);
+    }
+    else if (strChave == "mastervolume")
+    {
+        CVARS_SET("mastervolume", fParte);
+        float fRadio = 0.0f, fEfeitos = 1.0f;
+        CVARS_GET("radiovolume", fRadio);
+        CVARS_GET("sfxvolume", fEfeitos);
+        pJanela->SetRadioVolume(fRadio);
+        pJanela->SetSFXVolume(fEfeitos);
+    }
+    else if (strChave == "sfxvolume")
+        pJanela->SetSFXVolume(fParte);
+    else if (strChave == "radiovolume")
+        pJanela->SetRadioVolume(fParte);
+    else if (strChave == "mtavolume")
+        CVARS_SET("mtavolume", fParte);
+    else if (strChave == "voicevolume")
+        CVARS_SET("voicevolume", fParte);
+    else if (strChave == "sensibilidade")
+        pJogo->SetMouseSensitivity(fParte);
+    else if (strChave == "sens_vertical")
+    {
+        CVARS_SET("use_mouse_sensitivity_for_aiming", bValor);
+        pControle->SetVerticalAimSensitivitySameAsHorizontal(bValor);
+    }
+    else if (strChave == "inverter")
+    {
+        CVARS_SET("invert_mouse", bValor);
+        pControle->SetMouseInverted(bValor);
+    }
+    else if (strChave == "chat_lines")
+        CVARS_SET("chat_lines", std::max(3, std::min(30, iValor)));
+    else if (strChave == "chat_scale")
+    {
+        const float fEscala = std::max(50, std::min(300, iValor)) / 100.0f;
+        CVARS_SET("chat_scale", CVector2D(fEscala, fEscala));
+    }
+    else if (strChave == "chat_text_outline")
+        CVARS_SET("chat_text_outline", bValor);
+    else if (strChave == "nick")
+    {
+        if (!g_pCore->IsValidNick(strValor.c_str()))
+            return;
+        if (CModManager::GetSingleton().IsLoaded())
+            CCommands::GetSingleton().Execute("nick", strValor.c_str());
+        else
+            CVARS_SET("nick", strValor);
+    }
+    else if (strChave == "tela" || strChave == "resolucao")
+    {
+        int  iModo = 0, iEstilo = 0;
+        bool bJanela = false, bMinimizar = false;
+        GetVideoModeManager()->GetNextVideoMode(iModo, bJanela, bMinimizar, iEstilo);
+
+        if (strChave == "tela")
+        {
+            bJanela = (strValor == "janela");
+            if (!bJanela)
+                iEstilo = (strValor == "cheia") ? FULLSCREEN_STANDARD : FULLSCREEN_BORDERLESS;
+        }
+        else
+        {
+            for (const auto& item : m_resolucoes)
+                if (item.first == strValor)
+                    iModo = item.second;
+        }
+        GetVideoModeManager()->SetVideoMode(iModo, bJanela, bMinimizar, iEstilo);
+    }
+    else
+        return;
+
+    CCore::GetSingleton().SaveConfig();
+    pJogo->Save();
+}
+
+void CRiverEsc::AplicarTecla(const std::string& strId, int iPosicao, const SBindableKey* pTecla)
+{
+    CKeyBindsInterface* pTeclas = g_pCore->GetKeyBinds();
+    if (!pTeclas || iPosicao < 0 || iPosicao > 1)
+        return;
+
+    if (strId.compare(0, 4, "cmd:") == 0)
+    {
+        // Comando: troca a tecla do comando escolhido, e a do par de soltar quando existe
+        if (!pTecla)
+            return;
+
+        int iAtual = 0;
+        for (auto it = pTeclas->begin(); it != pTeclas->end(); ++it)
+        {
+            CKeyBind* pBase = it->get();
+            if (!pBase || pBase->type != KeyBindType::COMMAND)
+                continue;
+
+            CCommandBind* pBind = static_cast<CCommandBind*>(pBase);
+            if (!RiverComandoListado(pBind) || RiverIdComando(pBind) != strId)
+                continue;
+
+            if (iAtual++ != iPosicao)
+                continue;
+
+            CCommandBind* pSoltar = pTeclas->FindMatchingUpBind(pBind);
+            pTeclas->UserChangeCommandBoundKey(pBind, pTecla);
+            if (pSoltar && pSoltar != pBind)
+                pTeclas->UserChangeCommandBoundKey(pSoltar, pTecla);
+            break;
+        }
+    }
+    else
+    {
+        SBindableGTAControl* pControle = pTeclas->GetBindableFromControl(strId.c_str());
+        if (!pControle)
+            return;
+
+        std::list<CGTAControlBind*> lista;
+        pTeclas->GetBoundControls(pControle, lista);
+
+        CGTAControlBind* pBind = nullptr;
+        int              iAtual = 0;
+        for (CGTAControlBind* pItem : lista)
+        {
+            if (iAtual++ == iPosicao)
+                pBind = pItem;
+        }
+
+        if (pBind)
+        {
+            if (!pTecla)
+                pTeclas->Remove(pBind);
+            else if (pBind->boundKey != pTecla && !pTeclas->GTAControlExists(pTecla, pControle))
+                pBind->boundKey = pTecla;
+        }
+        else if (pTecla && !pTeclas->GTAControlExists(pTecla, pControle))
+            pTeclas->AddGTAControl(pTecla, pControle);
+    }
+
+    CCore::GetSingleton().SaveConfig();
+}
+
+bool CRiverEsc::Capturar(UINT uMsg, WPARAM wParam, LPARAM lParam)
+{
+    if (!m_bCapturando)
+        return false;
+
+    if (!RecebeTeclado())
+    {
+        m_bCapturando = false;
+        return false;
+    }
+
+    if (uMsg != WM_KEYDOWN && uMsg != WM_SYSKEYDOWN && uMsg != WM_LBUTTONDOWN && uMsg != WM_RBUTTONDOWN && uMsg != WM_MBUTTONDOWN && uMsg != WM_XBUTTONDOWN &&
+        uMsg != WM_MOUSEWHEEL)
+        return false;
+
+    // O clique que abriu a captura nao conta
+    if (GetTickCount32() - m_ulCaptura < 200)
+        return true;
+
+    const SBindableKey* pTecla = nullptr;
+    bool                bLimpar = false;
+    if (uMsg == WM_KEYDOWN && wParam == VK_ESCAPE)
+    {
+        m_bCapturando = false;
+        EnviarTeclas();
+        return true;
+    }
+    else if (uMsg == WM_KEYDOWN && wParam == VK_BACK)
+        bLimpar = true;
+    else
+    {
+        bool bEstado = false;
+        pTecla = g_pCore->GetKeyBinds()->GetBindableFromMessage(uMsg, wParam, lParam, bEstado);
+        if (!pTecla)
+            return true;
+    }
+
+    m_bCapturando = false;
+    AplicarTecla(m_strCapturaId, m_iCapturaPosicao, bLimpar ? nullptr : pTecla);
+    EnviarTeclas();
+    return true;
+}
+
+void CRiverEsc::Executar(const std::vector<std::string>& args)
+{
+    if (args.empty())
+        return;
+
+    const std::string& strAcao = args[0];
+    if (strAcao == "continuar")
+        CLocalGUI::GetSingleton().SetMainMenuVisible(false);
+    else if (strAcao == "desconectar")
+        CCommands::GetSingleton().Execute("disconnect", "");
+    else if (strAcao == "sair")
+        CCommands::GetSingleton().Execute("exit", "");
+    else if (strAcao == "jogar")
+    {
+        if (!g_pCore->IsConnected())
+        {
+            std::string strServidor;
+            CVARS_GET("host", strServidor);
+            if (!strServidor.empty())
+                CCommands::GetSingleton().Execute("reconnect", "");
+            else
+            {
+                const SString strComando = CCore::GetSingleton().GetConnectCommandFromURI(RIVER_ENDERECO_PADRAO);
+                if (!strComando.empty())
+                    CCommands::GetSingleton().Execute(strComando);
+            }
+        }
+    }
+    else if (strAcao == "cfg" && args.size() >= 3)
+        AplicarConfig(args[1], args[2]);
+    else if (strAcao == "capturar" && args.size() >= 3)
+    {
+        m_bCapturando = true;
+        m_ulCaptura = GetTickCount32();
+        m_strCapturaId = args[1];
+        m_iCapturaPosicao = atoi(args[2].c_str());
+    }
+    else if (strAcao == "cancelar-captura")
+        m_bCapturando = false;
+    else if (strAcao == "teclas-padrao")
+    {
+        g_pCore->GetKeyBinds()->LoadDefaultBinds();
+        CCore::GetSingleton().SaveConfig();
+        EnviarTeclas();
+    }
+    else if (strAcao == "pedir")
+    {
+        EnviarEstado();
+        EnviarConfig();
+        EnviarTeclas();
+    }
 }
 
 void CRiverEsc::Pulso()
 {
-    if (!m_strAcao.empty())
+    // As acoes pedidas pela pagina rodam aqui, fora da fila de eventos do navegador
+    if (!m_fila.empty())
     {
-        const std::string strAcao = m_strAcao;
-        m_strAcao.clear();
-
-        if (strAcao == "continuar")
-            CLocalGUI::GetSingleton().SetMainMenuVisible(false);
-        else if (strAcao == "desconectar")
-            CCommands::GetSingleton().Execute("disconnect", "");
-        else if (strAcao == "sair")
-            CCommands::GetSingleton().Execute("exit", "");
+        std::list<std::vector<std::string>> fila;
+        fila.swap(m_fila);
+        for (const auto& args : fila)
+            Executar(args);
     }
 
-    if (!m_bAberto)
+    if (m_strModo.empty())
         return;
 
     m_iQuadros++;
     const unsigned long ulAgora = GetTickCount32();
     const unsigned long ulPassou = ulAgora - m_ulUltimoEnvio;
-    if (ulPassou >= 500)
+    if (ulPassou >= 300)
     {
         m_iFPS = static_cast<int>(m_iQuadros * 1000 / ulPassou);
         m_iQuadros = 0;
@@ -215,11 +716,10 @@ void CRiverEsc::Events_OnLoadingFailed(const SString& strURL, int errorCode, con
 
 void CRiverEsc::Events_OnTriggerEvent(const SString& strEventName, const std::vector<std::string>& arguments)
 {
-    if (strEventName != "river" || arguments.empty())
+    if (strEventName != "river" || arguments.empty() || m_fila.size() > 64)
         return;
 
-    // A acao roda no proximo quadro, fora da fila de eventos do navegador
-    m_strAcao = arguments[0];
+    m_fila.push_back(arguments);
 }
 
 bool CRiverEsc::Events_OnResourcePathCheck(SString& strURL)

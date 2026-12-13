@@ -50,6 +50,8 @@ private:
 
     std::string m_titleProgressPrefix;
     uint64_t    m_downloadTotalSize = 0;
+    float       m_riverProgresso = 0.0f;
+    std::string m_riverTexto;
 
     CGUI*                                            m_GUI;
     std::unique_ptr<CGUIWindow>                      m_window;

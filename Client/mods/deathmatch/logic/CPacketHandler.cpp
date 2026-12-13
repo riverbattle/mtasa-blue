@@ -287,14 +287,8 @@ void CPacketHandler::Packet_ServerConnected(NetBitStreamInterface& bitStream)
     StripUnwantedCharacters(szVersionString, ' ');
 
     // Echo Connected to the chatbox
-    if (szVersionString[0] != '\0')
-    {
-        g_pCore->ChatPrintfColor("* Connected! [%s]", false, CHATCOLOR_INFO, szVersionString);
-    }
-    else
-    {
-        g_pCore->ChatEchoColor("* Connected!", CHATCOLOR_INFO);
-    }
+    // River Battle: aviso de entrada com a marca do jogo, sem versao do servidor
+    g_pCore->ChatEchoColor("#FF006ERIVER BATTLE #FFFFFFConectado", 255, 255, 255, true);
 
     // Get the long server version
     SString strServerVersionSortable;
