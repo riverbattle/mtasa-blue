@@ -8,6 +8,7 @@ on:
     tags: ['river-v*']
     paths-ignore:
       - 'launcher/**'
+      - 'RiverAntiCheat/**'
       - 'RIVER.md'
   workflow_dispatch:
 
