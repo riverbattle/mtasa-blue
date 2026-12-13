@@ -255,7 +255,8 @@ void CRiverEsc::ConsoleLinha(const char* szTexto)
         return;
 
     std::vector<SString> partes;
-    SString(szTexto).Split("\n", partes);
+    const SString        strTexto(std::string{szTexto});
+    strTexto.Split("\n", partes);
     for (const SString& strParte : partes)
     {
         if (strParte.empty() && partes.size() > 1)
