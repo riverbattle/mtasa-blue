@@ -15,6 +15,7 @@
 #include "StdInc.h"
 #include "CResource.h"
 #include "CResourceManager.h"
+#include "CStaticFunctionDefinitions.h"
 #include "CResourceChecker.h"
 #include "CResourceHTMLItem.h"
 #include "CResourceConfigItem.h"
