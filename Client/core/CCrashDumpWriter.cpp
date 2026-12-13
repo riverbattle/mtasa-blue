@@ -388,7 +388,7 @@ static HANDLE                                              ms_hCrashDialogProces
 [[nodiscard]] static std::array<SString, 2> BuildCrashDialogCandidates()
 {
     const SString          basePath = GetMTASABaseDir();
-    std::array<SString, 2> candidates = {SharedUtil::PathJoin(basePath, "Multi Theft Auto.exe"), SharedUtil::PathJoin(basePath, "Multi Theft Auto_d.exe")};
+    std::array<SString, 2> candidates = {SharedUtil::PathJoin(basePath, "River Battle.exe"), SharedUtil::PathJoin(basePath, "River Battle_d.exe")};
 
     return candidates;
 }
