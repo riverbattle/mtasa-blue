@@ -13,9 +13,9 @@
 #include "discord_rpc.h"
 #include "CDiscordRichPresence.h"
 
-constexpr char DEFAULT_APP_ID[] = "468493322583801867";
-constexpr char DEFAULT_APP_ASSET[] = "mta_logo_round";
-constexpr char DEFAULT_APP_ASSET_TEXT[] = "Multi Theft Auto";
+constexpr char DEFAULT_APP_ID[] = "1563395672923705424";  // River Battle
+constexpr char DEFAULT_APP_ASSET[] = "https://jogueriver.pro/img/favicon-180.png";
+constexpr char DEFAULT_APP_ASSET_TEXT[] = "River Battle";
 constexpr char DEFAULT_APP_ASSET_SMALL[] = "";
 constexpr char DEFAULT_APP_ASSET_SMALL_TEXT[] = "";
 
