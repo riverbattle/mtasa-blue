@@ -124,7 +124,11 @@ jobs:
         run: /docker-entrypoint.sh --arch=x64
 
       - name: Empacotar
-        run: tar -czf servidor-linux-x64.tar.gz -C Bin server
+        run: |
+          curl -fL --retry 3 -o Bin/server/x64/net.so https://mirror-cdn.multitheftauto.com/bdata/net_64.so
+          mkdir -p Bin/server/mods/deathmatch/resources
+          cp Server/mods/deathmatch/mtaserver.conf Server/mods/deathmatch/acl.xml Server/mods/deathmatch/vehiclecolors.conf Bin/server/mods/deathmatch/
+          tar -czf servidor-linux-x64.tar.gz -C Bin server
 
       - uses: actions/upload-artifact@v6
         with:
