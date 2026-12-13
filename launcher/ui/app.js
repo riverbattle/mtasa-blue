@@ -6,6 +6,7 @@ const estado = {
   versao: '', cliente: null, pastaCliente: '', gta: null, logado: false,
   site: null, semSite: false, conta: null, jogando: false,
   entrando: null, abrindo: false, alerta: false, baixando: null,
+  requerSenha: false, admin: false, manutencao: false, senhaSrv: '',
 };
 
 const tamanho = b => b >= 1073741824 ? (b / 1073741824).toFixed(1).replace('.', ',') + ' GB' : Math.max(1, Math.round(b / 1048576)) + ' MB';
@@ -29,7 +30,7 @@ function acao() {
   if (estado.semSite) return { texto: 'Sem conexão', parado: true };
   if (!estado.cliente) return s && s.clienteVersao ? { texto: 'Baixar o jogo', fazer: baixar } : { texto: 'Em breve', parado: true };
   if (s && s.clienteVersao && s.clienteVersao !== estado.cliente) return { texto: 'Atualizar o jogo', fazer: baixar };
-  if (s && s.manutencao) return { texto: 'Em manutenção', parado: true };
+  if (estado.manutencao && !estado.admin) return { texto: 'Em manutenção', parado: true };
   if (estado.jogando) return { texto: 'Jogando', parado: true };
   if (estado.abrindo) return { texto: 'Abrindo', parado: true };
   return { texto: 'Jogar', fazer: jogar };
@@ -72,7 +73,7 @@ function pintar() {
 
   const s = estado.site;
   el('online-n').textContent = s ? Number(s.online || 0).toLocaleString('pt-BR') : '0';
-  el('online').classList.toggle('off', !s || !!s.manutencao);
+  el('online').classList.toggle('off', !s || estado.manutencao);
   el('lead').textContent = s && s.aviso ? s.aviso : '';
   const frase = (s && s.bordao) || BORDAO, corte = frase.indexOf(',');
   if (el('bordao').dataset.frase !== frase) {
@@ -82,11 +83,16 @@ function pintar() {
     if (corte > 0) { const b = document.createElement('span'); b.className = 'rosa'; b.textContent = frase.slice(corte + 1).trim(); el('bordao').append(b); }
   }
 
-  selo('st-servidor', estado.semSite ? 'Sem conexão' : !s ? '...' : s.manutencao ? 'Manutenção' : 'Online', !!s && !s.manutencao);
+  selo('st-servidor', estado.semSite ? 'Sem conexão' : !s ? '...' : estado.manutencao ? 'Manutenção' : 'Online', !!s && !estado.manutencao);
   const desatualizado = !!(estado.cliente && s && s.clienteVersao && s.clienteVersao !== estado.cliente);
   selo('st-jogo', estado.baixando ? 'Baixando' : !estado.cliente ? 'Não baixado' : desatualizado ? 'Atualizar' : 'Em dia', !!estado.cliente && !desatualizado && !estado.baixando);
   selo('st-gta', estado.gta ? 'Instalado' : 'Não achei', !!estado.gta);
   selo('st-protecao', !estado.logado ? 'Desligada' : estado.alerta ? 'Alerta' : 'Ativa', estado.logado && !estado.alerta);
+
+  el('la-senha').hidden = !(estado.requerSenha && estado.logado && !estado.jogando && !estado.abrindo);
+  el('btn-manut').hidden = !estado.admin;
+  el('btn-manut').classList.toggle('on', estado.manutencao);
+  el('btn-manut').title = estado.manutencao ? 'Tirar da manutenção' : 'Pôr em manutenção';
 
   const c = estado.conta;
   el('conta').hidden = !c;
@@ -106,6 +112,7 @@ function pintar() {
 async function buscarSite() {
   try {
     estado.site = await chamar('config_site');
+    if (estado.site) { estado.requerSenha = !!estado.site.requerSenha; estado.manutencao = !!estado.site.manutencao; }
     estado.semSite = false;
   } catch (e) {
     estado.semSite = true;
@@ -129,6 +136,9 @@ async function pulso() {
       estado.jogando = !!r.jogando;
       if (estado.jogando) estado.abrindo = false;
       estado.alerta = !!r.alerta;
+      if ('requerSenha' in r) estado.requerSenha = !!r.requerSenha;
+      if ('admin' in r) estado.admin = !!r.admin;
+      if ('manutencao' in r) estado.manutencao = !!r.manutencao;
       if (estado.site && typeof r.online === 'number') estado.site.online = r.online;
       if (r.alerta) aviso('Feche os programas proibidos antes de jogar: ' + r.alerta, true);
       else if (el('aviso').classList.contains('erro')) aviso('');
@@ -197,8 +207,7 @@ async function jogar() {
   try {
     await pulso();
     if (estado.alerta) return;
-    await chamar('jogar', { endereco: estado.site && estado.site.endereco });
-    aviso('O jogo está abrindo e já entra no River Battle. Deixe o launcher aberto enquanto joga');
+    await chamar('jogar', { endereco: estado.site && estado.site.endereco, senha: estado.requerSenha ? estado.senhaSrv : null });
   } catch (e) {
     aviso(String(e), true);
     estado.abrindo = false;
@@ -221,6 +230,17 @@ async function jogar() {
 
 el('btn-principal').onclick = () => { const a = acao(); if (a.fazer) a.fazer(); };
 el('btn-site').onclick = () => chamar('abrir', { caminho: '/' });
+el('senha-srv').oninput = e => { estado.senhaSrv = e.target.value; };
+el('btn-manut').onclick = async () => {
+  const ligar = !estado.manutencao;
+  if (ligar && !confirm('Pôr o servidor em manutenção? Só a administração vai conseguir entrar.')) return;
+  try {
+    const r = await chamar('manutencao', { ligar });
+    estado.manutencao = !!(r && r.manutencao);
+    aviso(estado.manutencao ? 'Servidor em manutenção. Só a administração entra.' : 'Manutenção desligada. O servidor voltou para todos.');
+  } catch (e) { aviso(String(e), true); }
+  pintar();
+};
 el('btn-min').onclick = () => chamar('minimizar');
 el('btn-fechar').onclick = () => chamar('fechar');
 el('btn-config').onclick = el('conta').onclick = () => { el('painel').hidden = false; carregarConfig(); };

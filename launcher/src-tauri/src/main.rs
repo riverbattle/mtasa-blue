@@ -43,8 +43,6 @@ struct Dados {
     cliente: Option<String>,
     // Endereço de teste (ex.: 127.0.0.1:22003). Vazio = servidor oficial.
     endereco: Option<String>,
-    // Senha do servidor, recebida do site. O jogo entra com ela sozinho.
-    senha: Option<String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -538,10 +536,6 @@ async fn conferir_entrada(estado: tauri::State<'_, Estado>, segredo: String) -> 
         Some(token) => {
             let token = token.to_string();
             estado.gravar(|d| d.token = Some(token));
-            if let Some(s) = valor.get("senha").and_then(|v| v.as_str()) {
-                let s = s.to_string();
-                estado.gravar(|d| d.senha = Some(s));
-            }
             Ok(json!({ "ok": true, "conta": valor.get("conta") }))
         }
         None => Err("O login expirou, tente de novo".into()),
@@ -574,13 +568,18 @@ async fn pulso(estado: tauri::State<'_, Estado>) -> Result<Value, String> {
     if status != 200 {
         return Err(erro_de(&valor, "O site não respondeu"));
     }
-    if let Some(s) = valor.get("senha").and_then(|v| v.as_str()) {
-        let s = s.to_string();
-        estado.gravar(|d| d.senha = Some(s));
-    }
     if let Some(obj) = valor.as_object_mut() {
         obj.insert("jogando".into(), json!(jogando));
     }
+    Ok(valor)
+}
+
+#[tauri::command]
+async fn manutencao(estado: tauri::State<'_, Estado>, ligar: bool) -> Result<Value, String> {
+    let Some(token) = estado.ler().token else { return Err("Entre com o Discord primeiro".into()); };
+    let (status, valor) = pedir(&estado, true, "/api/launcher/manutencao", json!({ "token": token, "ligar": ligar })).await?;
+    if status == 403 { return Err("Só a administração pode fazer isso".into()); }
+    if status != 200 { return Err(erro_de(&valor, "Não consegui falar com o site")); }
     Ok(valor)
 }
 
@@ -594,7 +593,7 @@ async fn sair_conta(estado: tauri::State<'_, Estado>) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn jogar(estado: tauri::State<'_, Estado>, endereco: Option<String>) -> Result<(), String> {
+fn jogar(estado: tauri::State<'_, Estado>, endereco: Option<String>, senha: Option<String>) -> Result<(), String> {
     let teste = estado.ler().endereco.filter(|e| endereco_valido(e));
     let endereco = teste
         .or(endereco.filter(|e| endereco_valido(e)))
@@ -607,7 +606,8 @@ fn jogar(estado: tauri::State<'_, Estado>, endereco: Option<String>) -> Result<(
     }
     // O cliente só abre se achar este arquivo gravado há poucos minutos
     let marca = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let senha = estado.ler().senha.unwrap_or_default();
+    let senha = senha.unwrap_or_default();
+    let senha = senha.trim();
     let conteudo = if senha.is_empty() { format!("{marca:x}") } else { format!("{marca:x}\n{senha}") };
     std::fs::write(pasta.join(ARQUIVO_TOKEN), conteudo).map_err(|_| "Não consegui preparar o jogo para abrir".to_string())?;
     // Registro do Windows e serviço do anticheat: uma vez só, com um único pedido de permissão
@@ -842,6 +842,7 @@ fn main() {
             conferir_entrada,
             pulso,
             erro_do_jogo,
+            manutencao,
             sair_conta,
             jogar,
             definir_endereco,

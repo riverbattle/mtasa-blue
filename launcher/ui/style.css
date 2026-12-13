@@ -169,3 +169,11 @@ body { grid-template-rows: 1fr; position: relative; }
 .la-on { display: inline-flex; align-items: center; gap: 12px; height: 34px; padding: 0 16px; margin-bottom: 16px; background: rgba(8, 7, 10, .82); border: 1px solid var(--line-2); font: 700 12px/1 var(--display); letter-spacing: .06em; text-transform: uppercase; color: #fff; }
 .la-on b { font: 700 14px/1 var(--display); color: var(--accent); font-variant-numeric: tabular-nums; }
 .la-on.off b { color: var(--muted); }
+
+/* Campo de senha do servidor (aparece só quando o servidor exige senha) */
+.la-senha { margin-bottom: 12px; }
+.la-senha input { width: 100%; max-width: 360px; padding: 12px 16px; border: 1px solid rgba(255,255,255,.14); background: rgba(0,0,0,.35); color: #fff; font: 500 14px/1 inherit; border-radius: 10px; outline: none; }
+.la-senha input:focus { border-color: var(--accent); }
+.la-senha input::placeholder { color: #8a828c; }
+/* Botão de manutenção quando está ligada */
+#btn-manut.on { color: #ff4d6d; }
