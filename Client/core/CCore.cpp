@@ -32,6 +32,7 @@
 #include "CSteamClient.h"
 #include "CCrashDumpWriter.h"
 #include "FastFailCrashHandler/WerCrashHandler.h"
+#include <river.h>
 
 using SharedUtil::CalcMTASAPath;
 using namespace std;
@@ -1407,6 +1408,13 @@ void CCore::DoPostFramePulse()
                 if (szOptionValue = GetCommandLineOption("c"))
                 {
                     CCommandFuncs::Connect(szOptionValue);
+                }
+                else
+                {
+                    // River Battle: sem endereco na linha de comando, entra direto no servidor
+                    SString strRiver = GetConnectCommandFromURI(RIVER_ENDERECO_PADRAO);
+                    if (strRiver.length() > 0)
+                        m_pCommands->Execute(strRiver);
                 }
             }
         }

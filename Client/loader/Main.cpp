@@ -21,6 +21,8 @@
 #endif
 
 #include <version.h>
+#include <river.h>
+#include <string>
 #include <memory>
 #include <algorithm>
 #include <cassert>
@@ -33,6 +35,40 @@
 
 namespace
 {
+    // River Battle: confere se o River Launcher gravou o arquivo de abertura ha pouco tempo
+    bool RiverAbertoPeloLauncher()
+    {
+        wchar_t szExe[MAX_PATH]{};
+        const DWORD dwLen = GetModuleFileNameW(nullptr, szExe, MAX_PATH);
+        if (dwLen == 0 || dwLen >= MAX_PATH)
+            return false;
+
+        std::wstring       strArquivo(szExe, dwLen);
+        const std::size_t  barra = strArquivo.find_last_of(L"\\/");
+        if (barra == std::wstring::npos)
+            return false;
+        strArquivo = strArquivo.substr(0, barra + 1) + RIVER_ARQUIVO_TOKEN;
+
+        WIN32_FILE_ATTRIBUTE_DATA dados{};
+        if (!GetFileAttributesExW(strArquivo.c_str(), GetFileExInfoStandard, &dados))
+            return false;
+
+        FILETIME ftAgora{};
+        GetSystemTimeAsFileTime(&ftAgora);
+
+        ULARGE_INTEGER agora{}, gravado{};
+        agora.LowPart = ftAgora.dwLowDateTime;
+        agora.HighPart = ftAgora.dwHighDateTime;
+        gravado.LowPart = dados.ftLastWriteTime.dwLowDateTime;
+        gravado.HighPart = dados.ftLastWriteTime.dwHighDateTime;
+
+        if (gravado.QuadPart > agora.QuadPart)
+            return true;
+
+        const ULONGLONG validade = static_cast<ULONGLONG>(RIVER_VALIDADE_TOKEN) * 10000000ULL;
+        return (agora.QuadPart - gravado.QuadPart) <= validade;
+    }
+
     // Error codes enum for better maintainability
     enum ErrorCode : int
     {
@@ -253,6 +289,16 @@ MTAEXPORT int DoWinMain(HINSTANCE hLauncherInstance, MAYBE_UNUSED HINSTANCE hPre
     }
 
     HINSTANCE hInstanceToUse = hLauncherInstance;
+
+#if !defined(MTA_DEBUG)
+    // River Battle: o cliente so abre pelo River Launcher (o launcher grava river.token antes de abrir)
+    if (!strstr(safeCmdLine, "install_stage") && !RiverAbertoPeloLauncher())
+    {
+        MessageBoxW(nullptr, L"Abra o jogo pelo River Launcher.", L"River Battle", MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
+        utf8Guard.removeNow();
+        return 0;
+    }
+#endif
 
     // Show logo
     ShowSplash(hInstanceToUse);
