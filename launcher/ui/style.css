@@ -187,3 +187,14 @@ body { grid-template-rows: 1fr; position: relative; }
 .la-senha input { width: 100%; height: 44px; padding: 0 16px; border: 1px solid var(--line-2); background: rgba(8,7,10,.82); color: #fff; font: 500 15px/1 var(--body); outline: none; transition: border-color .15s; }
 .la-senha input:focus { border-color: var(--accent); }
 .la-senha input::placeholder { color: #6f6a74; }
+
+/* Desinstalacao (mesmo visual da instalacao) */
+.des-op { cursor: pointer; justify-content: flex-start; gap: 14px; }
+.des-op input { display: none; }
+.des-caixa { flex: none; width: 20px; height: 20px; border: 1px solid var(--line-2); background: rgba(8,7,10,.82); display: grid; place-items: center; }
+.des-op input:checked + .des-caixa { background: var(--accent); border-color: var(--accent); }
+.des-op input:checked + .des-caixa::after { content: ""; width: 9px; height: 5px; border: solid #fff; border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
+.des-txt { display: grid; gap: 4px; font-size: 14px; color: #e6e0e7; }
+.des-txt small { font: 400 12.5px/1.35 var(--body); letter-spacing: 0; text-transform: none; color: var(--muted); }
+.des-btns { display: flex; gap: 10px; }
+.des-btns .btn { min-width: 140px; }

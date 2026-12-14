@@ -1,6 +1,6 @@
 [package]
 name = "river-launcher"
-version = "0.6.5"
+version = "0.6.6"
 description = "Launcher do River Battle"
 edition = "2021"
 
@@ -11,7 +11,8 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls", "multipart"] }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 sysinfo = "=0.30.13"
 open = "5"
 sha2 = "0.10"
@@ -21,6 +22,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"
 mslnk = "0.1"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_WindowsAndMessaging", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_Diagnostics_Debug", "Win32_Graphics_Gdi"] }
 
 [profile.release]
 opt-level = "s"

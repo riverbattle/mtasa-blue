@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod anticheat;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -53,6 +55,8 @@ struct Dados {
     cliente: Option<String>,
     // Endereço de teste (ex.: 127.0.0.1:22003). Vazio = servidor oficial.
     endereco: Option<String>,
+    // Anticheat: "foto" dos arquivos do jogo tirada logo depois de instalar/atualizar
+    integridade: Option<std::collections::HashMap<String, anticheat::ArquivoConferido>>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -74,6 +78,8 @@ struct Estado {
     presenca: Mutex<std::sync::mpsc::Sender<(String, String)>>,
     // Logs direto pro Discord: (url da webhook, cabecalho, jogador, id da conta, discord), vindos do pulso
     log_destino: Mutex<Option<LogDestino>>,
+    // Aberto pelo "Desinstalar" do Windows (argumento --desinstalar)
+    desinstalar: bool,
 }
 
 #[derive(Clone, Default)]
@@ -476,13 +482,20 @@ async fn baixar_e_instalar(app: &tauri::AppHandle, estado: &Estado) -> Result<St
         let _ = std::fs::remove_file(estado.pasta_cliente().join(EXE_CLIENTE_ANTIGO));
     }
     let versao = m.versao.clone();
-    estado.gravar(|d| d.cliente = Some(versao));
+    // Anticheat: tira a "foto" dos arquivos do jogo agora, que acabaram de vir conferidos pelo hash do pacote
+    let pasta = estado.pasta_cliente();
+    let base = tauri::async_runtime::spawn_blocking(move || anticheat::base_integridade(&pasta)).await.unwrap_or_default();
+    estado.gravar(|d| {
+        d.cliente = Some(versao);
+        d.integridade = Some(base);
+    });
     Ok(m.versao)
 }
 
 #[tauri::command]
 fn estado_inicial(estado: tauri::State<'_, Estado>) -> Value {
     json!({
+        "desinstalar": estado.desinstalar,
         "versao": VERSAO,
         "cliente": estado.cliente_instalado(),
         "pastaCliente": estado.pasta_cliente().to_string_lossy(),
@@ -648,7 +661,8 @@ fn evento_info(tipo: &str) -> Option<(&'static str, Option<&'static str>)> {
         "launcher_aberto" => ("🟢 Abriu o launcher", None),
         "jogo_aberto" => ("🎮 Abriu o jogo", Some("Servidor")),
         "anticheat_ativo" => ("🛡️ Anticheat ativo", None),
-        "anticheat_pegou" => ("🚨 Anticheat pegou programa proibido", Some("Programas")),
+        "anticheat_pegou" => ("🚨 Anticheat pegou trapaça", Some("Detalhes")),
+        "anticheat_suspeita" => ("⚠️ Anticheat: suspeita", Some("Detalhes")),
         "jogo_fechado" => ("Jogo fechado", Some("Motivo")),
         "launcher_fechado" => ("Fechou o launcher", Some("Situação")),
         _ => return None,
@@ -675,7 +689,7 @@ fn hora_br() -> String {
 // Manda um evento: direto pro Discord (Components V2, mesmo visual dos logs do site) e pro site,
 // que grava no painel (aba Logs). Se o envio direto funcionar, o site nao manda de novo pro Discord.
 #[tauri::command]
-async fn log_evento(estado: tauri::State<'_, Estado>, tipo: String, detalhe: Option<String>) -> Result<(), String> {
+async fn log_evento(estado: tauri::State<'_, Estado>, tipo: String, detalhe: Option<String>, print: Option<bool>) -> Result<(), String> {
     let Some(token) = estado.ler().token else { return Ok(()) };
     let Some((titulo, rotulo)) = evento_info(&tipo) else { return Ok(()) };
     let detalhe = detalhe.unwrap_or_default();
@@ -699,20 +713,29 @@ async fn log_evento(estado: tauri::State<'_, Estado>, tipo: String, detalhe: Opt
             linhas.push(format!("**Jogo:** {c}"));
         }
         let cabecalho = if d.cabecalho.is_empty() { "# Logs - River Battle".to_string() } else { d.cabecalho.clone() };
-        let corpo = json!({
-            "flags": 32768,
-            "components": [{
-                "type": 17,
-                "components": [
-                    { "type": 10, "content": cabecalho },
-                    { "type": 14, "divider": true, "spacing": 1 },
-                    { "type": 10, "content": format!("### {}\n{}", titulo.to_uppercase(), linhas.join("\n")) },
-                    { "type": 10, "content": format!("-# River Battle • Launcher • {}", hora_br()) }
-                ]
-            }]
-        });
+        // Anticheat: print da tela do jogador junto do log
+        let foto = if print == Some(true) { tauri::async_runtime::spawn_blocking(anticheat::print_jpeg).await.ok().flatten() } else { None };
+        let mut partes = vec![
+            json!({ "type": 10, "content": cabecalho }),
+            json!({ "type": 14, "divider": true, "spacing": 1 }),
+            json!({ "type": 10, "content": format!("### {}\n{}", titulo.to_uppercase(), linhas.join("\n")) }),
+        ];
+        if foto.is_some() {
+            partes.push(json!({ "type": 12, "items": [{ "media": { "url": "attachment://print.jpg" }, "description": "Print da tela do jogador" }] }));
+        }
+        partes.push(json!({ "type": 10, "content": format!("-# River Battle • Launcher • {}", hora_br()) }));
+        let mut corpo = json!({ "flags": 32768, "components": [{ "type": 17, "components": partes }] });
         let url = format!("{}{}with_components=true", d.url, if d.url.contains('?') { "&" } else { "?" });
-        if let Ok(r) = estado.http.post(url).json(&corpo).send().await {
+        let resposta = match foto {
+            Some(jpg) => {
+                corpo["attachments"] = json!([{ "id": 0, "filename": "print.jpg" }]);
+                let arquivo = reqwest::multipart::Part::bytes(jpg).file_name("print.jpg").mime_str("image/jpeg").map_err(|e| e.to_string())?;
+                let form = reqwest::multipart::Form::new().text("payload_json", corpo.to_string()).part("files[0]", arquivo);
+                estado.http_download.post(url).multipart(form).send().await
+            }
+            None => estado.http.post(url).json(&corpo).send().await,
+        };
+        if let Ok(r) = resposta {
             enviado = r.status().is_success();
         }
     }
@@ -733,8 +756,33 @@ async fn log_evento(estado: tauri::State<'_, Estado>, tipo: String, detalhe: Opt
 // Varredura do anticheat sob demanda (o launcher chama a cada 10s enquanto o jogo esta aberto),
 // pra pegar trapaca na hora em vez de esperar o pulso de 30s.
 #[tauri::command]
-fn anticheat_varrer(estado: tauri::State<'_, Estado>) -> Vec<String> {
-    varrer_trapacas(&estado)
+async fn anticheat_varrer(estado: tauri::State<'_, Estado>) -> Result<Vec<anticheat::Achado>, String> {
+    let extras = estado.proibidos.lock().unwrap().clone();
+    let pasta = estado.pasta_cliente();
+    let base = estado.ler().integridade.filter(|b| !b.is_empty());
+    let (achados, nova_base) = tauri::async_runtime::spawn_blocking(move || {
+        let mut achados = anticheat::varrer(&extras, &pasta);
+        match base {
+            Some(b) => {
+                achados.extend(anticheat::conferir_integridade(&pasta, &b));
+                (achados, None)
+            }
+            // Instalado antes desta versao: a primeira varredura vira a referencia
+            None => (achados, Some(anticheat::base_integridade(&pasta))),
+        }
+    })
+    .await
+    .map_err(|_| "Falha na varredura".to_string())?;
+    if let Some(b) = nova_base {
+        estado.gravar(|d| d.integridade = Some(b));
+    }
+    Ok(achados)
+}
+
+// Achado forte do anticheat: fecha o jogo na hora.
+#[tauri::command]
+fn anticheat_derrubar() {
+    matar_jogo();
 }
 
 // Mata o jogo a forca (pelos dois nomes possiveis do executavel). Usado quando o launcher fecha:
@@ -744,7 +792,8 @@ fn anticheat_varrer(estado: tauri::State<'_, Estado>) -> Vec<String> {
 fn matar_jogo() {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x08000000;
-    for nome in [EXE_CLIENTE, EXE_CLIENTE_ANTIGO] {
+    // gta_sa.exe e o processo do jogo de fato; os outros dois sao o abridor do River
+    for nome in [EXE_CLIENTE, EXE_CLIENTE_ANTIGO, "gta_sa.exe"] {
         let _ = std::process::Command::new("taskkill").args(["/F", "/IM", nome]).creation_flags(CREATE_NO_WINDOW).output();
     }
 }
@@ -960,6 +1009,97 @@ fn criar_atalho(_alvo: &Path, _pasta_atalho: &Path) -> bool {
     false
 }
 
+const CHAVE_DESINSTALAR: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\River Launcher";
+
+// Registra o River em "Programas e Recursos". O botao Desinstalar do Windows abre o proprio launcher
+// com --desinstalar, que mostra a tela de desinstalacao no visual do River.
+#[cfg(windows)]
+fn registrar_desinstalacao(exe: &Path) {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+    let Ok((chave, _)) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(CHAVE_DESINSTALAR) else { return };
+    let caminho = exe.to_string_lossy().to_string();
+    let pasta = exe.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+    let _ = chave.set_value("DisplayName", &"River Battle");
+    let _ = chave.set_value("DisplayVersion", &VERSAO);
+    let _ = chave.set_value("Publisher", &"River Battle");
+    let _ = chave.set_value("DisplayIcon", &caminho);
+    let _ = chave.set_value("InstallLocation", &pasta);
+    let _ = chave.set_value("UninstallString", &format!("\"{caminho}\" --desinstalar"));
+    let _ = chave.set_value("QuietUninstallString", &format!("\"{caminho}\" --desinstalar"));
+    let _ = chave.set_value("URLInfoAbout", &"https://jogueriver.pro");
+    let _ = chave.set_value("NoModify", &1u32);
+    let _ = chave.set_value("NoRepair", &1u32);
+}
+#[cfg(not(windows))]
+fn registrar_desinstalacao(_exe: &Path) {}
+
+// A primeira versao do launcher usava o instalador azul (NSIS) em AppData\Local\River Launcher.
+// Agora que o registro aponta pro launcher novo, a pasta e os atalhos antigos saem.
+fn limpar_instalacao_antiga(app: &tauri::App) {
+    let Ok(local) = app.path().local_data_dir() else { return };
+    let antiga = local.join("River Launcher");
+    if antiga.join("uninstall.exe").is_file() {
+        let _ = std::fs::remove_dir_all(&antiga);
+        if let Ok(area) = app.path().desktop_dir() {
+            let _ = std::fs::remove_file(area.join("River Launcher.lnk"));
+        }
+        if let Ok(dados) = app.path().data_dir() {
+            let menu = dados.join("Microsoft").join("Windows").join("Start Menu").join("Programs");
+            let _ = std::fs::remove_file(menu.join("River Launcher.lnk"));
+            let _ = std::fs::remove_dir_all(menu.join("River Launcher"));
+        }
+    }
+}
+
+// Desinstala: fecha o jogo, tira atalhos e registros do River e apaga a pasta do launcher depois que ele
+// fechar (um programa nao consegue apagar o proprio .exe enquanto roda). `tudo` apaga tambem o jogo
+// baixado, as configuracoes e o login.
+#[tauri::command]
+fn desinstalar(app: tauri::AppHandle, estado: tauri::State<'_, Estado>, tudo: bool) -> Result<(), String> {
+    matar_jogo();
+    if let Ok(area) = app.path().desktop_dir() {
+        let _ = std::fs::remove_file(area.join("River Battle.lnk"));
+    }
+    if let Ok(dados) = app.path().data_dir() {
+        let _ = std::fs::remove_file(dados.join("Microsoft").join("Windows").join("Start Menu").join("Programs").join("River Battle.lnk"));
+    }
+    #[cfg(windows)]
+    {
+        use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_ALL_ACCESS, KEY_WOW64_32KEY};
+        use winreg::RegKey;
+        let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(CHAVE_DESINSTALAR);
+        // Registro do MTA: so desfaz o que e do River (um MTA comum instalado no PC continua funcionando)
+        if let Ok(chave) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(format!("{CHAVE_MTA}\\{VERSAO_MTA}"), KEY_ALL_ACCESS | KEY_WOW64_32KEY) {
+            let _ = chave.delete_value("River Preparado");
+            let cliente = estado.pasta_cliente();
+            if chave
+                .get_value::<String, _>("Last Install Location")
+                .map(|v| v.trim_end_matches('\\').eq_ignore_ascii_case(cliente.to_string_lossy().trim_end_matches('\\')))
+                .unwrap_or(false)
+            {
+                let _ = chave.delete_value("Last Install Location");
+            }
+        }
+        // Apaga as pastas depois que o launcher fechar
+        use std::os::windows::process::CommandExt;
+        let base = estado.base.clone();
+        let alvo = |p: PathBuf| format!("rmdir /s /q \"{}\"", p.to_string_lossy());
+        let mut passos = vec![alvo(base.join("launcher")), alvo(base.join("EBWebView"))];
+        if tudo {
+            passos.push(alvo(base.clone()));
+        }
+        let comando = format!("ping 127.0.0.1 -n 4 >nul & {}", passos.join(" & "));
+        std::process::Command::new("cmd.exe")
+            .args(["/c", &comando])
+            .creation_flags(0x0800_0000 | 0x0000_0008)
+            .spawn()
+            .map_err(|_| "Não consegui terminar a desinstalação".to_string())?;
+    }
+    app.exit(0);
+    Ok(())
+}
+
 // Primeira abertura: copia o launcher para a pasta dele, cria os atalhos e reabre de lá
 #[tauri::command]
 fn instalar(app: tauri::AppHandle, estado: tauri::State<'_, Estado>) -> Result<(), String> {
@@ -968,6 +1108,7 @@ fn instalar(app: tauri::AppHandle, estado: tauri::State<'_, Estado>) -> Result<(
     std::fs::create_dir_all(&pasta).map_err(|_| "Não consegui criar a pasta do launcher".to_string())?;
     let destino = pasta.join(EXE_LAUNCHER);
     std::fs::copy(&origem, &destino).map_err(|_| "Não consegui instalar. Feche o River Launcher, se estiver aberto, e tente de novo".to_string())?;
+    registrar_desinstalacao(&destino);
 
     if let Ok(area) = app.path().desktop_dir() {
         criar_atalho(&destino, &area);
@@ -1035,7 +1176,16 @@ fn main() {
                 baixando: AtomicBool::new(false),
                 presenca: Mutex::new(iniciar_presenca()),
                 log_destino: Mutex::new(None),
+                desinstalar: std::env::args().any(|a| a == "--desinstalar"),
             });
+            // Instalado: mantem o registro em "Programas e Recursos" do Windows (desinstalacao no visual do launcher)
+            if let Ok(exe) = std::env::current_exe() {
+                let base = app.path().app_local_data_dir()?;
+                if exe.starts_with(base.join("launcher")) {
+                    registrar_desinstalacao(&exe);
+                    limpar_instalacao_antiga(app);
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1057,6 +1207,8 @@ fn main() {
             jogo_esta_aberto,
             log_evento,
             anticheat_varrer,
+            anticheat_derrubar,
+            desinstalar,
             presenca,
             instalar,
             abrir_pasta,

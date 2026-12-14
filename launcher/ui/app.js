@@ -234,11 +234,33 @@ function logar(tipo, detalhe) {
   return chamar('log_evento', { tipo, detalhe: detalhe ? String(detalhe) : null }).catch(() => {});
 }
 
+// Anticheat: varre, e quando aparece algo novo manda o log com print da tela. Devolve o primeiro
+// achado forte (trapaca clara), se houver.
+async function anticheatVarrer() {
+  if (!estado.acVistos) estado.acVistos = new Set();
+  const achados = await chamar('anticheat_varrer').catch(() => []) || [];
+  const novos = achados.filter(a => !estado.acVistos.has(a.texto));
+  novos.forEach(a => estado.acVistos.add(a.texto));
+  const fortes = achados.filter(a => a.forte);
+  const novosFortes = novos.filter(a => a.forte);
+  if (novos.length) {
+    await chamar('log_evento', {
+      tipo: novosFortes.length ? 'anticheat_pegou' : 'anticheat_suspeita',
+      detalhe: novos.map(a => a.texto).join('\n'),
+      print: true,
+    }).catch(() => {});
+  }
+  return { forte: fortes.length ? fortes[0].texto : '' };
+}
+
 async function jogar() {
   estado.abrindo = true; pintar();
   try {
     await pulso();
     if (estado.alerta) return;
+    // Anticheat antes de abrir: com trapaca aberta, o jogo nem abre
+    const pre = await anticheatVarrer();
+    if (pre.forte) { aviso('Feche isto para jogar: ' + pre.forte.replace(/^[^:]*:\s*/, ''), true); estado.abrindo = false; pintar(); return; }
     // A senha do servidor e so aqui no launcher; o jogo nunca pede
     if (estado.requerSenha) {
       if (!estado.senhaSrv) { aviso('Digite a senha do servidor', true); estado.abrindo = false; pintar(); return; }
@@ -386,6 +408,14 @@ el('inst-ok').onclick = async () => {
   const abriu = Date.now();
   const tirarCarregamento = () => setTimeout(() => el('loader').classList.add('fora'), Math.max(0, 1200 - (Date.now() - abriu)));
   Object.assign(estado, await chamar('estado_inicial'));
+  // Aberto pelo "Desinstalar" do Windows: so mostra a tela de desinstalacao
+  if (estado.desinstalar) {
+    el('des-pasta').textContent = estado.pastaLauncher || '';
+    el('desinstalar').hidden = false;
+    pintar();
+    tirarCarregamento();
+    return;
+  }
   if (estado.instalado === false) {
     el('inst-pasta').textContent = estado.pastaLauncher;
     el('instalar').hidden = false;
@@ -415,7 +445,7 @@ el('inst-ok').onclick = async () => {
   let ultimaVarredura = 0;
   const fimDeJogo = motivo => {
     if (estado.acLogado) logar('jogo_fechado', motivo);
-    estado.acLogado = false; estado.acAchados = '';
+    estado.acLogado = false; estado.acVistos = new Set(); estado.acVarrendo = false;
     estado.jogando = false; estado.abrindo = false;
     pintar();
   };
@@ -434,15 +464,34 @@ el('inst-ok').onclick = async () => {
     if (!estado.acLogado) { estado.acLogado = true; logar('anticheat_ativo'); }
     const aberto = await chamar('jogo_esta_aberto').catch(() => true);
     if (!aberto) { fimDeJogo('fechou normalmente'); return; }
-    // Varredura do anticheat a cada 10s; so loga quando aparece algo novo.
-    if (Date.now() - ultimaVarredura >= 10000) {
+    // Varredura do anticheat a cada 8s (a primeira logo que o jogo abre).
+    if (Date.now() - ultimaVarredura >= 8000 && !estado.acVarrendo) {
       ultimaVarredura = Date.now();
-      const achados = await chamar('anticheat_varrer').catch(() => []);
-      const lista = (achados || []).join(', ');
-      if (lista && lista !== estado.acAchados) logar('anticheat_pegou', lista);
-      estado.acAchados = lista;
+      estado.acVarrendo = true;
+      try {
+        const r = await anticheatVarrer();
+        if (r.forte) {
+          await chamar('anticheat_derrubar').catch(() => {});
+          aviso('O anticheat fechou o jogo: ' + r.forte, true);
+          fimDeJogo('anticheat: ' + r.forte);
+        }
+      } finally { estado.acVarrendo = false; }
     }
   }, 2000);
 })();
 
 el('offline-tentar').onclick = () => buscarSite();
+
+el('des-cancelar').onclick = () => chamar('fechar');
+el('des-ok').onclick = async () => {
+  el('des-ok').disabled = true; el('des-cancelar').disabled = true;
+  el('des-ok').textContent = 'Desinstalando';
+  el('des-msg').classList.remove('erro');
+  el('des-msg').textContent = 'Removendo o River Battle, o launcher fecha sozinho';
+  try {
+    await chamar('desinstalar', { tudo: el('des-tudo').checked });
+  } catch (e) {
+    el('des-msg').textContent = String(e); el('des-msg').classList.add('erro');
+    el('des-ok').disabled = false; el('des-cancelar').disabled = false; el('des-ok').textContent = 'Desinstalar';
+  }
+};
