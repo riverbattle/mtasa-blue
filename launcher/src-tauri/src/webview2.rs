@@ -6,23 +6,19 @@
 #[cfg(windows)]
 const INSTALADOR: &[u8] = include_bytes!("../MicrosoftEdgeWebview2Setup.exe");
 
+// Pergunta direto ao carregador do WebView2 (o mesmo teste que a tela faz ao abrir), em vez de so olhar o
+// registro: o registro pode dizer que existe quando o componente esta quebrado, ou instalado so para outro
+// usuario do Windows (o launcher roda como administrador, as vezes com outra conta).
 #[cfg(windows)]
 fn instalado() -> bool {
-    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
-    use winreg::RegKey;
-    const ID: &str = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
-    let caminhos = [
-        (HKEY_LOCAL_MACHINE, format!("SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{ID}")),
-        (HKEY_LOCAL_MACHINE, format!("SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\{ID}")),
-        (HKEY_CURRENT_USER, format!("Software\\Microsoft\\EdgeUpdate\\Clients\\{ID}")),
-    ];
-    caminhos.iter().any(|(raiz, caminho)| {
-        RegKey::predef(*raiz)
-            .open_subkey(caminho)
-            .and_then(|k| k.get_value::<String, _>("pv"))
-            .map(|v| !v.is_empty() && v != "0.0.0.0")
-            .unwrap_or(false)
-    })
+    use webview2_com::Microsoft::Web::WebView2::Win32::GetAvailableCoreWebView2BrowserVersionString;
+    let mut versao = windows_core::PWSTR::null();
+    let ok = unsafe { GetAvailableCoreWebView2BrowserVersionString(windows_core::PCWSTR::null(), &mut versao) }.is_ok();
+    let tem = ok && !versao.is_null() && unsafe { !versao.to_string().unwrap_or_default().is_empty() };
+    if !versao.is_null() {
+        unsafe { windows_sys::Win32::System::Com::CoTaskMemFree(versao.0 as *const core::ffi::c_void) };
+    }
+    tem
 }
 
 #[cfg(windows)]
@@ -47,13 +43,16 @@ pub fn garantir() -> bool {
         false,
     );
     let arquivo = std::env::temp_dir().join("RiverWebView2Setup.exe");
-    let mut ok = false;
     if INSTALADOR.len() > 100_000 && std::fs::write(&arquivo, INSTALADOR).is_ok() {
-        // /silent /install = instalacao oficial da Microsoft, sem janelas (o launcher ja roda como administrador)
-        ok = std::process::Command::new(&arquivo).args(["/silent", "/install"]).creation_flags(0x0800_0000).status().map(|s| s.success()).unwrap_or(false);
+        // 1a tentativa: instalacao oficial da Microsoft sem janelas (o launcher ja roda como administrador)
+        let _ = std::process::Command::new(&arquivo).args(["/silent", "/install"]).creation_flags(0x0800_0000).status();
+        // 2a tentativa, se nao pegou: o mesmo instalador com a janela de progresso da Microsoft
+        if !instalado() {
+            let _ = std::process::Command::new(&arquivo).arg("/install").status();
+        }
         let _ = std::fs::remove_file(&arquivo);
     }
-    if ok || instalado() {
+    if instalado() {
         return true;
     }
     mensagem(
