@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod anticheat;
+mod hwid;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -80,6 +81,8 @@ struct Estado {
     log_destino: Mutex<Option<LogDestino>>,
     // Aberto pelo "Desinstalar" do Windows (argumento --desinstalar)
     desinstalar: bool,
+    // Identificacao do PC (banimento por PC), lida uma vez por abertura do launcher
+    hwid: Mutex<Option<Vec<hwid::Componente>>>,
 }
 
 #[derive(Clone, Default)]
@@ -549,9 +552,20 @@ async fn cliente_atualizar(app: tauri::AppHandle, estado: tauri::State<'_, Estad
     resultado
 }
 
+// Identificacao do PC: le na primeira vez (leva ~1 s) e guarda pro resto da sessao.
+async fn hwid_do_pc(estado: &Estado) -> Vec<hwid::Componente> {
+    if let Some(h) = estado.hwid.lock().unwrap().clone() {
+        return h;
+    }
+    let lista = tauri::async_runtime::spawn_blocking(hwid::coletar).await.unwrap_or_default();
+    *estado.hwid.lock().unwrap() = Some(lista.clone());
+    lista
+}
+
 #[tauri::command]
 async fn entrar(estado: tauri::State<'_, Estado>) -> Result<Value, String> {
-    let (status, valor) = pedir(&estado, true, "/api/launcher/iniciar", json!({ "versao": VERSAO })).await?;
+    let pc = hwid_do_pc(&estado).await;
+    let (status, valor) = pedir(&estado, true, "/api/launcher/iniciar", json!({ "versao": VERSAO, "hwid": pc })).await?;
     if status != 200 {
         return Err(erro_de(&valor, "Não consegui começar o login"));
     }
@@ -591,7 +605,8 @@ async fn pulso(estado: tauri::State<'_, Estado>) -> Result<Value, String> {
     // Anticheat embutido: varre as trapaças (lista do launcher + lista do site) e manda no pulso.
     let achados = varrer_trapacas(&estado);
 
-    let corpo = json!({ "token": token, "versao": VERSAO, "cliente": estado.cliente_instalado(), "jogando": jogando, "achados": achados });
+    let pc = hwid_do_pc(&estado).await;
+    let corpo = json!({ "token": token, "versao": VERSAO, "cliente": estado.cliente_instalado(), "jogando": jogando, "achados": achados, "hwid": pc });
     let (status, mut valor) = pedir(&estado, true, "/api/launcher/pulso", corpo).await?;
     if status == 401 {
         estado.gravar(|d| d.token = None);
@@ -1177,6 +1192,7 @@ fn main() {
                 presenca: Mutex::new(iniciar_presenca()),
                 log_destino: Mutex::new(None),
                 desinstalar: std::env::args().any(|a| a == "--desinstalar"),
+                hwid: Mutex::new(None),
             });
             // Instalado: mantem o registro em "Programas e Recursos" do Windows (desinstalacao no visual do launcher)
             if let Ok(exe) = std::env::current_exe() {

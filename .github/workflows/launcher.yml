@@ -21,6 +21,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Compactar e embaralhar a interface
+        working-directory: launcher
+        run: node compactar-ui.js
       - name: Gerar o instalador
         working-directory: launcher
         run: npx --yes @tauri-apps/cli@2 build
