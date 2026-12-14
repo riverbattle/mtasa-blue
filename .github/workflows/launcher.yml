@@ -21,9 +21,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: launcher/src-tauri
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
       # Atualizacoes assinadas: com o segredo RIVER_ASSINATURA, a chave PUBLICA vai compilada no launcher
       - name: Chave publica das atualizacoes
         if: env.RIVER_ASSINATURA != ''
@@ -33,20 +30,10 @@ jobs:
           $pub = python utils/river/assinar-manifesto.py --publica
           "RIVER_ASSINATURA_PUB=$pub" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "Launcher com verificacao de assinatura: $($pub.Substring(0,16))..."
-      # Instalador oficial do WebView2 (Microsoft) vai embutido: PC sem WebView2 instala sozinho ao abrir
-      - name: Baixar o instalador do WebView2
-        shell: pwsh
-        run: |
-          Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile launcher/src-tauri/MicrosoftEdgeWebview2Setup.exe
-          $s = Get-AuthenticodeSignature launcher/src-tauri/MicrosoftEdgeWebview2Setup.exe
-          if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch 'Microsoft') { throw "Instalador do WebView2 sem assinatura valida da Microsoft" }
-          Write-Host "WebView2: $((Get-Item launcher/src-tauri/MicrosoftEdgeWebview2Setup.exe).Length) bytes, assinado por $($s.SignerCertificate.Subject)"
-      - name: Compactar e embaralhar a interface
-        working-directory: launcher
-        run: node compactar-ui.js
-      - name: Gerar o instalador
-        working-directory: launcher
-        run: npx --yes @tauri-apps/cli@2 build
+      # Tela nativa (egui): sem WebView2 e sem Tauri, o .exe e o proprio launcher e instalador
+      - name: Compilar o launcher
+        working-directory: launcher/src-tauri
+        run: cargo build --release
       - name: Separar o instalador com a cara do launcher
         shell: pwsh
         run: |
@@ -56,7 +43,7 @@ jobs:
       - name: Manifesto do launcher
         shell: pwsh
         run: |
-          $versao = (Get-Content launcher/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $versao = (Select-String -Path launcher/src-tauri/Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
           $hash = (Get-FileHash saida/RiverBattle-Setup.exe -Algorithm SHA256).Hash.ToLower()
           [ordered]@{
             versao  = $versao
@@ -88,4 +75,3 @@ jobs:
           path: |
             saida/RiverBattle-Setup.exe
             saida/RiverBattle-Setup.zip
-            launcher/src-tauri/target/release/bundle/nsis/*.exe

@@ -4,7 +4,7 @@ mod anticheat;
 mod chaves;
 mod hwid;
 mod seguranca;
-mod webview2;
+mod tela;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tauri::{Emitter, Manager};
 
 // Endereço do site. O IP do servidor, o pacote do cliente, a lista de programas proibidos
 // e a versão mínima vêm de /api/launcher/config, então mudam pelo site sem gerar launcher novo.
@@ -173,8 +172,7 @@ fn iniciar_presenca() -> std::sync::mpsc::Sender<(String, String)> {
     envia
 }
 
-#[tauri::command]
-fn presenca(estado: tauri::State<'_, Estado>, detalhes: String, situacao: String) {
+fn presenca(estado: &Estado, detalhes: String, situacao: String) {
     let corta = |t: String| t.chars().take(100).collect::<String>();
     let _ = estado.presenca.lock().unwrap().send((corta(detalhes), corta(situacao)));
 }
@@ -386,7 +384,6 @@ fn jogo_aberto() -> bool {
 }
 
 // Comando pro front-end perguntar, de forma leve, se o jogo ainda esta aberto (le o mutex do cliente).
-#[tauri::command]
 fn jogo_esta_aberto() -> bool {
     jogo_river_aberto()
 }
@@ -432,7 +429,7 @@ fn extrair(zip: &Path, destino: &Path) -> Result<(), String> {
     Ok(())
 }
 
-async fn baixar_e_instalar(app: &tauri::AppHandle, estado: &Estado) -> Result<String, String> {
+async fn baixar_e_instalar(estado: &Estado) -> Result<String, String> {
     let m = buscar_manifesto(estado).await?;
     if jogo_aberto() {
         return Err("Feche o jogo antes de atualizar".into());
@@ -456,7 +453,7 @@ async fn baixar_e_instalar(app: &tauri::AppHandle, estado: &Estado) -> Result<St
         }
         if ultimo.elapsed() >= Duration::from_millis(250) {
             ultimo = Instant::now();
-            let _ = app.emit("cliente-progresso", json!({ "fase": "baixando", "baixado": baixado, "total": m.tamanho }));
+            tela::progresso("baixando", baixado, m.tamanho);
         }
     }
     drop(saida);
@@ -466,11 +463,11 @@ async fn baixar_e_instalar(app: &tauri::AppHandle, estado: &Estado) -> Result<St
         return Err("O arquivo baixado não confere, tente de novo".into());
     }
 
-    let _ = app.emit("cliente-progresso", json!({ "fase": "instalando", "baixado": baixado, "total": m.tamanho }));
+    tela::progresso("instalando", baixado, m.tamanho);
     let destino = estado.pasta_cliente();
     let zip = parcial.clone();
     // Extrai por cima da pasta atual: mantém as configurações e o cache de arquivos do jogador
-    tauri::async_runtime::spawn_blocking(move || extrair(&zip, &destino))
+    tokio::task::spawn_blocking(move || extrair(&zip, &destino))
         .await
         .map_err(|_| "Não consegui instalar os arquivos do jogo".to_string())??;
     let _ = std::fs::remove_file(&parcial);
@@ -489,7 +486,7 @@ async fn baixar_e_instalar(app: &tauri::AppHandle, estado: &Estado) -> Result<St
     let versao = m.versao.clone();
     // Anticheat: tira a "foto" dos arquivos do jogo agora, que acabaram de vir conferidos pelo hash do pacote
     let pasta = estado.pasta_cliente();
-    let base = tauri::async_runtime::spawn_blocking(move || anticheat::base_integridade(&pasta)).await.unwrap_or_default();
+    let base = tokio::task::spawn_blocking(move || anticheat::base_integridade(&pasta)).await.unwrap_or_default();
     estado.gravar(|d| {
         d.cliente = Some(versao);
         d.integridade = Some(base);
@@ -497,8 +494,7 @@ async fn baixar_e_instalar(app: &tauri::AppHandle, estado: &Estado) -> Result<St
     Ok(m.versao)
 }
 
-#[tauri::command]
-fn estado_inicial(estado: tauri::State<'_, Estado>) -> Value {
+fn estado_inicial(estado: &Estado) -> Value {
     json!({
         "desinstalar": estado.desinstalar,
         "versao": VERSAO,
@@ -512,8 +508,7 @@ fn estado_inicial(estado: tauri::State<'_, Estado>) -> Value {
     })
 }
 
-#[tauri::command]
-async fn config_site(estado: tauri::State<'_, Estado>) -> Result<Value, String> {
+async fn config_site(estado: &Estado) -> Result<Value, String> {
     let (status, mut valor) = pedir(&estado, false, "/api/launcher/config", Value::Null).await?;
     // Site sem as rotas do launcher: responde 404 ou devolve a página do site no lugar do JSON
     let sem_rotas = status == 404 || (status == 200 && valor.get("endereco").is_none());
@@ -544,12 +539,11 @@ async fn config_site(estado: tauri::State<'_, Estado>) -> Result<Value, String> 
     Ok(valor)
 }
 
-#[tauri::command]
-async fn cliente_atualizar(app: tauri::AppHandle, estado: tauri::State<'_, Estado>) -> Result<String, String> {
+async fn cliente_atualizar(estado: &Estado) -> Result<String, String> {
     if estado.baixando.swap(true, Ordering::SeqCst) {
         return Err("O download já está em andamento".into());
     }
-    let resultado = baixar_e_instalar(&app, &estado).await;
+    let resultado = baixar_e_instalar(estado).await;
     estado.baixando.store(false, Ordering::SeqCst);
     resultado
 }
@@ -559,13 +553,12 @@ async fn hwid_do_pc(estado: &Estado) -> Vec<hwid::Componente> {
     if let Some(h) = estado.hwid.lock().unwrap().clone() {
         return h;
     }
-    let lista = tauri::async_runtime::spawn_blocking(hwid::coletar).await.unwrap_or_default();
+    let lista = tokio::task::spawn_blocking(hwid::coletar).await.unwrap_or_default();
     *estado.hwid.lock().unwrap() = Some(lista.clone());
     lista
 }
 
-#[tauri::command]
-async fn entrar(estado: tauri::State<'_, Estado>) -> Result<Value, String> {
+async fn entrar(estado: &Estado) -> Result<Value, String> {
     let pc = hwid_do_pc(&estado).await;
     let (status, valor) = pedir(&estado, true, "/api/launcher/iniciar", json!({ "versao": VERSAO, "hwid": pc })).await?;
     if let Some(b) = valor.get("banido").filter(|b| b.is_object()) {
@@ -582,8 +575,7 @@ async fn entrar(estado: tauri::State<'_, Estado>) -> Result<Value, String> {
     Ok(valor)
 }
 
-#[tauri::command]
-async fn conferir_entrada(estado: tauri::State<'_, Estado>, segredo: String) -> Result<Value, String> {
+async fn conferir_entrada(estado: &Estado, segredo: String) -> Result<Value, String> {
     let (status, valor) = pedir(&estado, true, "/api/launcher/token", json!({ "segredo": segredo })).await?;
     if status == 202 {
         return Ok(json!({ "pendente": true }));
@@ -604,8 +596,7 @@ async fn conferir_entrada(estado: tauri::State<'_, Estado>, segredo: String) -> 
     }
 }
 
-#[tauri::command]
-async fn pulso(estado: tauri::State<'_, Estado>) -> Result<Value, String> {
+async fn pulso(estado: &Estado) -> Result<Value, String> {
     let jogando = jogo_river_aberto();
     let Some(token) = estado.ler().token else {
         return Ok(json!({ "deslogado": true, "jogando": jogando }));
@@ -641,16 +632,14 @@ async fn pulso(estado: tauri::State<'_, Estado>) -> Result<Value, String> {
     Ok(valor)
 }
 
-#[tauri::command]
-async fn conferir_senha(estado: tauri::State<'_, Estado>, senha: String) -> Result<bool, String> {
+async fn conferir_senha(estado: &Estado, senha: String) -> Result<bool, String> {
     let Some(token) = estado.ler().token else { return Err("Entre com o Discord primeiro".into()); };
     let (status, valor) = pedir(&estado, true, "/api/launcher/senha", json!({ "token": token, "senha": senha })).await?;
     if status != 200 { return Err(erro_de(&valor, "Não consegui conferir a senha")); }
     Ok(valor.get("ok").and_then(|v| v.as_bool()).unwrap_or(false))
 }
 
-#[tauri::command]
-async fn manutencao(estado: tauri::State<'_, Estado>, ligar: bool) -> Result<Value, String> {
+async fn manutencao(estado: &Estado, ligar: bool) -> Result<Value, String> {
     let Some(token) = estado.ler().token else { return Err("Entre com o Discord primeiro".into()); };
     let (status, valor) = pedir(&estado, true, "/api/launcher/manutencao", json!({ "token": token, "ligar": ligar })).await?;
     if status == 403 { return Err("Só a administração pode fazer isso".into()); }
@@ -658,8 +647,7 @@ async fn manutencao(estado: tauri::State<'_, Estado>, ligar: bool) -> Result<Val
     Ok(valor)
 }
 
-#[tauri::command]
-async fn sair_conta(estado: tauri::State<'_, Estado>) -> Result<(), String> {
+async fn sair_conta(estado: &Estado) -> Result<(), String> {
     if let Some(token) = estado.ler().token {
         let _ = pedir(&estado, true, "/api/launcher/sair", json!({ "token": token })).await;
     }
@@ -689,10 +677,9 @@ struct Deteccao {
     bloqueou: bool,
 }
 
-#[tauri::command]
-async fn log_evento(estado: tauri::State<'_, Estado>, tipo: String, detalhe: Option<String>, print: Option<bool>, deteccao: Option<Deteccao>) -> Result<Value, String> {
+async fn log_evento(estado: &Estado, tipo: String, detalhe: Option<String>, print: Option<bool>, deteccao: Option<Deteccao>) -> Result<Value, String> {
     let Some(token) = estado.ler().token else { return Ok(Value::Null) };
-    let foto = if print == Some(true) { tauri::async_runtime::spawn_blocking(anticheat::print_evidencia).await.ok().flatten() } else { None };
+    let foto = if print == Some(true) { tokio::task::spawn_blocking(anticheat::print_evidencia).await.ok().flatten() } else { None };
     let corpo = json!({
         "token": token,
         "tipo": tipo,
@@ -719,8 +706,7 @@ async fn log_evento(estado: tauri::State<'_, Estado>, tipo: String, detalhe: Opt
 }
 
 // Este PC esta banido? Conferido assim que o launcher abre, antes de qualquer login.
-#[tauri::command]
-async fn situacao_pc(estado: tauri::State<'_, Estado>) -> Result<Value, String> {
+async fn situacao_pc(estado: &Estado) -> Result<Value, String> {
     let pc = hwid_do_pc(&estado).await;
     let (_, valor) = pedir(&estado, true, "/api/launcher/situacao", json!({ "hwid": pc })).await?;
     Ok(json!({ "banido": valor.get("banido").filter(|b| b.is_object()).cloned() }))
@@ -728,8 +714,7 @@ async fn situacao_pc(estado: tauri::State<'_, Estado>) -> Result<Value, String> 
 
 // O proprio launcher foi alterado? Compara o hash do .exe instalado com o publicado (launcher.json) para a
 // mesma versao. Devolve o motivo quando nao bate; None quando confere ou nao da pra conferir.
-#[tauri::command]
-async fn launcher_conferir(estado: tauri::State<'_, Estado>) -> Result<Option<String>, String> {
+async fn launcher_conferir(estado: &Estado) -> Result<Option<String>, String> {
     if cfg!(debug_assertions) {
         return Ok(None);
     }
@@ -744,13 +729,12 @@ async fn launcher_conferir(estado: tauri::State<'_, Estado>) -> Result<Option<St
 
 // Varredura do anticheat sob demanda (o launcher chama a cada 10s enquanto o jogo esta aberto),
 // pra pegar trapaca na hora em vez de esperar o pulso de 30s.
-#[tauri::command]
-async fn anticheat_varrer(estado: tauri::State<'_, Estado>) -> Result<Vec<anticheat::Achado>, String> {
+async fn anticheat_varrer(estado: &Estado) -> Result<Vec<anticheat::Achado>, String> {
     let extras = estado.proibidos.lock().unwrap().clone();
     let pasta = estado.pasta_cliente();
     let base = estado.ler().integridade.filter(|b| !b.is_empty());
     let mut memoria = std::mem::take(&mut *estado.memoria.lock().unwrap());
-    let (achados, nova_base, memoria) = tauri::async_runtime::spawn_blocking(move || {
+    let (achados, nova_base, memoria) = tokio::task::spawn_blocking(move || {
         let mut achados = anticheat::varrer(&extras, &pasta, &mut memoria);
         match base {
             Some(b) => {
@@ -771,7 +755,6 @@ async fn anticheat_varrer(estado: tauri::State<'_, Estado>) -> Result<Vec<antich
 }
 
 // Achado forte do anticheat: fecha o jogo na hora.
-#[tauri::command]
 fn anticheat_derrubar() {
     matar_jogo();
 }
@@ -827,8 +810,7 @@ fn varrer_trapacas(estado: &Estado) -> Vec<String> {
     achados
 }
 
-#[tauri::command]
-fn jogar(estado: tauri::State<'_, Estado>, endereco: Option<String>, senha: Option<String>) -> Result<(), String> {
+fn jogar(estado: &Estado, endereco: Option<String>, senha: Option<String>) -> Result<(), String> {
     let teste = estado.ler().endereco.filter(|e| endereco_valido(e));
     let endereco = teste
         .or(endereco.filter(|e| endereco_valido(e)))
@@ -862,8 +844,7 @@ fn jogar(estado: tauri::State<'_, Estado>, endereco: Option<String>, senha: Opti
     Ok(())
 }
 
-#[tauri::command]
-fn erro_do_jogo(estado: tauri::State<'_, Estado>) -> Option<String> {
+fn erro_do_jogo(estado: &Estado) -> Option<String> {
     let arq = estado.pasta_cliente().join("river-erro.txt");
     let texto = std::fs::read_to_string(&arq).ok()?;
     let _ = std::fs::remove_file(&arq);
@@ -881,8 +862,7 @@ fn erro_do_jogo(estado: tauri::State<'_, Estado>) -> Option<String> {
     })
 }
 
-#[tauri::command]
-fn config_jogo_ler(estado: tauri::State<'_, Estado>) -> Value {
+fn config_jogo_ler(estado: &Estado) -> Value {
     let xml = std::fs::read_to_string(estado.pasta_cliente().join("MTA").join("config").join("coreconfig.xml")).unwrap_or_default();
     let mut saida = serde_json::Map::new();
     for chave in CHAVES_JOGO {
@@ -891,8 +871,7 @@ fn config_jogo_ler(estado: tauri::State<'_, Estado>) -> Value {
     Value::Object(saida)
 }
 
-#[tauri::command]
-fn config_jogo_gravar(estado: tauri::State<'_, Estado>, valores: std::collections::HashMap<String, String>) -> Result<(), String> {
+fn config_jogo_gravar(estado: &Estado, valores: std::collections::HashMap<String, String>) -> Result<(), String> {
     if jogo_aberto() {
         return Err("Feche o jogo antes de mudar as configurações".into());
     }
@@ -916,8 +895,7 @@ fn config_jogo_gravar(estado: tauri::State<'_, Estado>, valores: std::collection
 }
 
 // Atualização do próprio launcher: baixa a versão nova, confere, troca o executável e reabre
-#[tauri::command]
-async fn launcher_atualizar(app: tauri::AppHandle, estado: tauri::State<'_, Estado>) -> Result<bool, String> {
+async fn launcher_atualizar(estado: &Estado) -> Result<bool, String> {
     if cfg!(debug_assertions) {
         return Ok(false);
     }
@@ -945,7 +923,7 @@ async fn launcher_atualizar(app: tauri::AppHandle, estado: tauri::State<'_, Esta
         return Ok(false);
     }
     // Tem versão nova de verdade: avisa a interface pra mostrar "Atualizando"
-    let _ = app.emit("launcher-atualizando", true);
+    tela::atualizando_launcher();
     let Ok(resp) = estado.http_download.get(&m.url).send().await else { return Ok(false) };
     if !resp.status().is_success() {
         return Ok(false);
@@ -970,12 +948,10 @@ async fn launcher_atualizar(app: tauri::AppHandle, estado: tauri::State<'_, Esta
     if std::process::Command::new(&exe).current_dir(&pasta).spawn().is_err() {
         return Ok(false);
     }
-    app.exit(0);
-    Ok(true)
+    std::process::exit(0);
 }
 
-#[tauri::command]
-fn definir_endereco(estado: tauri::State<'_, Estado>, endereco: String) -> Result<Option<String>, String> {
+fn definir_endereco(estado: &Estado, endereco: String) -> Result<Option<String>, String> {
     let endereco = endereco.trim().trim_start_matches("mtasa://").to_string();
     if endereco.is_empty() {
         estado.gravar(|d| d.endereco = None);
@@ -1031,15 +1007,15 @@ fn registrar_desinstalacao(_exe: &Path) {}
 
 // A primeira versao do launcher usava o instalador azul (NSIS) em AppData\Local\River Launcher.
 // Agora que o registro aponta pro launcher novo, a pasta e os atalhos antigos saem.
-fn limpar_instalacao_antiga(app: &tauri::App) {
-    let Ok(local) = app.path().local_data_dir() else { return };
+fn limpar_instalacao_antiga() {
+    let Some(local) = dirs::data_local_dir() else { return };
     let antiga = local.join("River Launcher");
     if antiga.join("uninstall.exe").is_file() {
         let _ = std::fs::remove_dir_all(&antiga);
-        if let Ok(area) = app.path().desktop_dir() {
+        if let Some(area) = dirs::desktop_dir() {
             let _ = std::fs::remove_file(area.join("River Launcher.lnk"));
         }
-        if let Ok(dados) = app.path().data_dir() {
+        if let Some(dados) = dirs::data_dir() {
             let menu = dados.join("Microsoft").join("Windows").join("Start Menu").join("Programs");
             let _ = std::fs::remove_file(menu.join("River Launcher.lnk"));
             let _ = std::fs::remove_dir_all(menu.join("River Launcher"));
@@ -1050,13 +1026,12 @@ fn limpar_instalacao_antiga(app: &tauri::App) {
 // Desinstala: fecha o jogo, tira atalhos e registros do River e apaga a pasta do launcher depois que ele
 // fechar (um programa nao consegue apagar o proprio .exe enquanto roda). `tudo` apaga tambem o jogo
 // baixado, as configuracoes e o login.
-#[tauri::command]
-fn desinstalar(app: tauri::AppHandle, estado: tauri::State<'_, Estado>, tudo: bool) -> Result<(), String> {
+fn desinstalar(estado: &Estado, tudo: bool) -> Result<(), String> {
     matar_jogo();
-    if let Ok(area) = app.path().desktop_dir() {
+    if let Some(area) = dirs::desktop_dir() {
         let _ = std::fs::remove_file(area.join("River Battle.lnk"));
     }
-    if let Ok(dados) = app.path().data_dir() {
+    if let Some(dados) = dirs::data_dir() {
         let _ = std::fs::remove_file(dados.join("Microsoft").join("Windows").join("Start Menu").join("Programs").join("River Battle.lnk"));
     }
     #[cfg(windows)]
@@ -1091,13 +1066,11 @@ fn desinstalar(app: tauri::AppHandle, estado: tauri::State<'_, Estado>, tudo: bo
             .spawn()
             .map_err(|_| "Não consegui terminar a desinstalação".to_string())?;
     }
-    app.exit(0);
-    Ok(())
+    std::process::exit(0);
 }
 
 // Primeira abertura: copia o launcher para a pasta dele, cria os atalhos e reabre de lá
-#[tauri::command]
-fn instalar(app: tauri::AppHandle, estado: tauri::State<'_, Estado>) -> Result<(), String> {
+fn instalar(estado: &Estado) -> Result<(), String> {
     let origem = std::env::current_exe().map_err(|_| "Não consegui localizar o instalador".to_string())?;
     let pasta = estado.pasta_launcher();
     std::fs::create_dir_all(&pasta).map_err(|_| "Não consegui criar a pasta do launcher".to_string())?;
@@ -1105,10 +1078,10 @@ fn instalar(app: tauri::AppHandle, estado: tauri::State<'_, Estado>) -> Result<(
     std::fs::copy(&origem, &destino).map_err(|_| "Não consegui instalar. Feche o River Launcher, se estiver aberto, e tente de novo".to_string())?;
     registrar_desinstalacao(&destino);
 
-    if let Ok(area) = app.path().desktop_dir() {
+    if let Some(area) = dirs::desktop_dir() {
         criar_atalho(&destino, &area);
     }
-    if let Ok(dados) = app.path().data_dir() {
+    if let Some(dados) = dirs::data_dir() {
         let menu = dados.join("Microsoft").join("Windows").join("Start Menu").join("Programs");
         if menu.is_dir() {
             criar_atalho(&destino, &menu);
@@ -1118,19 +1091,16 @@ fn instalar(app: tauri::AppHandle, estado: tauri::State<'_, Estado>) -> Result<(
         .current_dir(&pasta)
         .spawn()
         .map_err(|_| "Instalei, mas não consegui abrir. Use o atalho River Battle na área de trabalho".to_string())?;
-    app.exit(0);
-    Ok(())
+    std::process::exit(0);
 }
 
-#[tauri::command]
-fn abrir_pasta(estado: tauri::State<'_, Estado>) -> Result<(), String> {
+fn abrir_pasta(estado: &Estado) -> Result<(), String> {
     let pasta = estado.pasta_cliente();
     let _ = std::fs::create_dir_all(&pasta);
     open::that(pasta).map_err(|_| "Não consegui abrir a pasta".to_string())
 }
 
 // Link de recurso do banimento: so Discord ou o proprio site (nada de endereco arbitrario vindo da rede)
-#[tauri::command]
 fn abrir_link(url: String) -> Result<(), String> {
     let ok = ["https://discord.gg/", "https://discord.com/invite/", "https://jogueriver.pro/"].iter().any(|o| url.starts_with(o)) && !url.contains([' ', '\\', '"']);
     if !ok {
@@ -1139,7 +1109,6 @@ fn abrir_link(url: String) -> Result<(), String> {
     open::that(url).map_err(|_| "Não consegui abrir o navegador".to_string())
 }
 
-#[tauri::command]
 fn abrir(caminho: String) -> Result<(), String> {
     if !caminho.starts_with('/') || caminho.starts_with("//") || caminho.contains(['\\', '@', ' ']) {
         return Err("Endereço não permitido".into());
@@ -1147,93 +1116,39 @@ fn abrir(caminho: String) -> Result<(), String> {
     open::that(format!("{SITE}{caminho}")).map_err(|_| "Não consegui abrir o navegador".to_string())
 }
 
-#[tauri::command]
-fn minimizar(janela: tauri::WebviewWindow) {
-    let _ = janela.minimize();
-}
-
-#[tauri::command]
-fn fechar(app: tauri::AppHandle) {
-    app.exit(0);
-}
-
 fn main() {
-    // Sem o WebView2 da Microsoft a tela do launcher nao abre: instala antes, se faltar
-    if !webview2::garantir() {
-        return;
+    // Pasta do launcher: a mesma de sempre (AppData\Local\pro.jogueriver.launcher), para quem atualiza
+    // manter o login, o jogo baixado e as configuracoes
+    let base = dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("pro.jogueriver.launcher");
+    let _ = std::fs::create_dir_all(&base);
+    // Cache do WebView2 da tela antiga (versoes ate a 0.7): nao e mais usado e ocupa espaco
+    let _ = std::fs::remove_dir_all(base.join("EBWebView"));
+    // Segura o mutex do launcher: e o sinal de vida que o jogo confere.
+    segurar_mutex_launcher();
+    let dados = std::fs::read_to_string(base.join("launcher.json")).ok().and_then(|t| serde_json::from_str::<Dados>(&t).ok()).unwrap_or_default();
+    let agente = format!("RiverLauncher/{VERSAO}");
+    let http = reqwest::Client::builder().user_agent(&agente).timeout(Duration::from_secs(12)).build().expect("http");
+    let http_download = reqwest::Client::builder().user_agent(&agente).connect_timeout(Duration::from_secs(15)).build().expect("http");
+    let estado = Estado {
+        http,
+        http_download,
+        base: base.clone(),
+        dados: Mutex::new(dados),
+        proibidos: Mutex::new(Vec::new()),
+        manifesto: Mutex::new(None),
+        baixando: AtomicBool::new(false),
+        presenca: Mutex::new(iniciar_presenca()),
+        memoria: Mutex::new(anticheat::Memoria::default()),
+        chaves: Mutex::new(chaves::Chaves::default()),
+        desinstalar: std::env::args().any(|a| a == "--desinstalar"),
+        hwid: Mutex::new(None),
+    };
+    // Instalado: mantem o registro em "Programas e Recursos" do Windows (desinstalacao no visual do launcher)
+    if let Ok(exe) = std::env::current_exe() {
+        if exe.starts_with(base.join("launcher")) {
+            registrar_desinstalacao(&exe);
+            limpar_instalacao_antiga();
+        }
     }
-    tauri::Builder::default()
-        .setup(|app| {
-            // Segura o mutex do launcher: é o sinal de vida que o jogo confere.
-            segurar_mutex_launcher();
-            let base = app.path().app_local_data_dir()?;
-            let _ = std::fs::create_dir_all(&base);
-            let dados = std::fs::read_to_string(base.join("launcher.json"))
-                .ok()
-                .and_then(|t| serde_json::from_str::<Dados>(&t).ok())
-                .unwrap_or_default();
-            let agente = format!("RiverLauncher/{VERSAO}");
-            let http = reqwest::Client::builder().user_agent(&agente).timeout(Duration::from_secs(12)).build()?;
-            let http_download = reqwest::Client::builder().user_agent(&agente).connect_timeout(Duration::from_secs(15)).build()?;
-            app.manage(Estado {
-                http,
-                http_download,
-                base,
-                dados: Mutex::new(dados),
-                proibidos: Mutex::new(Vec::new()),
-                manifesto: Mutex::new(None),
-                baixando: AtomicBool::new(false),
-                presenca: Mutex::new(iniciar_presenca()),
-                memoria: Mutex::new(anticheat::Memoria::default()),
-                chaves: Mutex::new(chaves::Chaves::default()),
-                desinstalar: std::env::args().any(|a| a == "--desinstalar"),
-                hwid: Mutex::new(None),
-            });
-            // Instalado: mantem o registro em "Programas e Recursos" do Windows (desinstalacao no visual do launcher)
-            if let Ok(exe) = std::env::current_exe() {
-                let base = app.path().app_local_data_dir()?;
-                if exe.starts_with(base.join("launcher")) {
-                    registrar_desinstalacao(&exe);
-                    limpar_instalacao_antiga(app);
-                }
-            }
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
-            estado_inicial,
-            config_site,
-            cliente_atualizar,
-            entrar,
-            conferir_entrada,
-            pulso,
-            erro_do_jogo,
-            conferir_senha,
-            manutencao,
-            sair_conta,
-            jogar,
-            definir_endereco,
-            config_jogo_ler,
-            config_jogo_gravar,
-            launcher_atualizar,
-            jogo_esta_aberto,
-            log_evento,
-            launcher_conferir,
-            situacao_pc,
-            abrir_link,
-            anticheat_varrer,
-            anticheat_derrubar,
-            desinstalar,
-            presenca,
-            instalar,
-            abrir_pasta,
-            abrir,
-            minimizar,
-            fechar
-        ])
-        .build(tauri::generate_context!())
-        .expect("erro ao abrir o River Launcher")
-        .run(|_app, _evento| {
-            // Fechar o launcher = cair do servidor: quem cuida e o jogo. Ele percebe em ~2s que o
-            // launcher sumiu (ate se for morto a forca), grava o motivo, reabre o launcher e fecha.
-        });
+    tela::rodar(estado);
 }
