@@ -115,7 +115,7 @@ function pintar() {
   selo('st-gta', estado.gta ? 'Instalado' : 'Não achei', !!estado.gta);
   selo('st-protecao', !estado.logado ? 'Desligada' : estado.alerta ? 'Alerta' : 'Ativa', estado.logado && !estado.alerta);
 
-  el('la-senha').hidden = true;
+  el('la-senha').hidden = !(estado.requerSenha && estado.logado && !estado.jogando && !estado.abrindo);
   // Sem internet o launcher fica bloqueado (menos se o jogo ja estiver aberto)
   el('offline').hidden = !(estado.semSite && !estado.jogando);
   el('btn-manut').hidden = !estado.admin;
@@ -140,7 +140,7 @@ function pintar() {
 async function buscarSite() {
   try {
     estado.site = await chamar('config_site');
-    if (estado.site) { estado.manutencao = !!estado.site.manutencao; }  // a senha do servidor agora e pedida pelo proprio jogo
+    if (estado.site) { estado.requerSenha = !!estado.site.requerSenha; estado.manutencao = !!estado.site.manutencao; }
     estado.semSite = false;
   } catch (e) {
     estado.semSite = true;
@@ -239,12 +239,14 @@ async function jogar() {
   try {
     await pulso();
     if (estado.alerta) return;
-    if (false) {
+    // A senha do servidor e so aqui no launcher; o jogo nunca pede
+    if (estado.requerSenha) {
+      if (!estado.senhaSrv) { aviso('Digite a senha do servidor', true); estado.abrindo = false; pintar(); return; }
       // true = certo ou nao deu pra conferir (deixa o jogo validar); false = o site disse que esta errada
       const ok = await chamar('conferir_senha', { senha: estado.senhaSrv }).catch(() => true);
       if (ok === false) { aviso('Senha incorreta', true); estado.abrindo = false; pintar(); return; }
     }
-    await chamar('jogar', { endereco: estado.site && estado.site.endereco, senha: null });
+    await chamar('jogar', { endereco: estado.site && estado.site.endereco, senha: estado.requerSenha ? estado.senhaSrv : null });
     logar('jogo_aberto', estado.site && estado.site.endereco);
   } catch (e) {
     aviso(String(e), true);

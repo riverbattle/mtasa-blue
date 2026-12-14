@@ -280,11 +280,12 @@ void CServerInfo::Show(eWindowType WindowType)
 
 void CServerInfo::Show(eWindowType WindowType, const char* szHost, unsigned short usPort, const char* szPassword, CServerListItem* pInitialServerListItem)
 {
-    // River Battle: a fila do MTA nao aparece; o aviso de servidor cheio vai pro launcher.
-    // A senha continua sendo pedida aqui, numa caixa enxuta (veja o modo senha mais abaixo).
-    if (WindowType == eWindowTypes::SERVER_INFO_QUEUE)
+    // River Battle: nem a caixa de senha nem a fila do MTA aparecem. A senha e so no launcher, e
+    // qualquer aviso (senha errada, servidor cheio) vai pro launcher, que mostra no estilo dele.
+    if (WindowType == eWindowTypes::SERVER_INFO_PASSWORD || WindowType == eWindowTypes::SERVER_INFO_QUEUE)
     {
-        CCore::GetSingleton().RiverSair("O servidor esta cheio, tente de novo");
+        CCore::GetSingleton().RiverSair(WindowType == eWindowTypes::SERVER_INFO_PASSWORD ? "Disconnected: incorrect password"
+                                                                                         : "O servidor esta cheio, tente de novo");
         return;
     }
 
