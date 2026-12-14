@@ -4,6 +4,7 @@ mod anticheat;
 mod chaves;
 mod hwid;
 mod seguranca;
+mod webview2;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -1157,6 +1158,10 @@ fn fechar(app: tauri::AppHandle) {
 }
 
 fn main() {
+    // Sem o WebView2 da Microsoft a tela do launcher nao abre: instala antes, se faltar
+    if !webview2::garantir() {
+        return;
+    }
     tauri::Builder::default()
         .setup(|app| {
             // Segura o mutex do launcher: é o sinal de vida que o jogo confere.

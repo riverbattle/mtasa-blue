@@ -33,6 +33,14 @@ jobs:
           $pub = python utils/river/assinar-manifesto.py --publica
           "RIVER_ASSINATURA_PUB=$pub" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "Launcher com verificacao de assinatura: $($pub.Substring(0,16))..."
+      # Instalador oficial do WebView2 (Microsoft) vai embutido: PC sem WebView2 instala sozinho ao abrir
+      - name: Baixar o instalador do WebView2
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile launcher/src-tauri/MicrosoftEdgeWebview2Setup.exe
+          $s = Get-AuthenticodeSignature launcher/src-tauri/MicrosoftEdgeWebview2Setup.exe
+          if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch 'Microsoft') { throw "Instalador do WebView2 sem assinatura valida da Microsoft" }
+          Write-Host "WebView2: $((Get-Item launcher/src-tauri/MicrosoftEdgeWebview2Setup.exe).Length) bytes, assinado por $($s.SignerCertificate.Subject)"
       - name: Compactar e embaralhar a interface
         working-directory: launcher
         run: node compactar-ui.js
