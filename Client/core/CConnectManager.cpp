@@ -316,9 +316,21 @@ void CConnectManager::DoPulse()
                         strErrorCode = _E("CC29");
                         break;
                     case RID_INVALID_PASSWORD:
-                        // River Battle: a senha e so no launcher. Senha errada fecha o jogo e o aviso aparece no launcher.
+                    {
+                        // River Battle: o servidor esta com senha (ou a senha digitada estava errada). O launcher nao
+                        // pede senha; quem pede e o jogo, numa caixa no estilo do River, e tenta de novo com ela.
+                        const SString        strHost = m_strHost;
+                        const unsigned short usPort = m_usPort;
+                        if (CServerInfo* pInfo = CServerInfo::GetSingletonPtr(); pInfo && !strHost.empty())
+                        {
+                            CCore::GetSingleton().GetNetwork()->SetConnectionError(0);
+                            Abort();
+                            pInfo->Show(eWindowTypes::SERVER_INFO_PASSWORD, strHost.c_str(), usPort, "");
+                            return;
+                        }
                         strError = _("Disconnected: incorrect password");
                         break;
+                    }
                     default:
                         strError = _("Disconnected: connection was refused");
                         strErrorCode = _E("CC30");

@@ -26,7 +26,7 @@ public:
 
     void Preparar();
     bool Definir(const char* szModo);
-    bool RecebeTeclado() const { return m_bConsole || m_strModo == "pausa" || m_strModo == "menu"; }
+    bool RecebeTeclado() const { return m_bConsole || m_strModo == "pausa" || m_strModo == "menu" || (m_pAvisoDono && m_bAvisoCampo); }
     bool Disponivel() const { return m_pView && m_pGUI && m_bPronto && !m_bFalhou; }
     bool PrecisaCursor() const { return m_bConsole || m_pAvisoDono != nullptr; }
     bool Aguardando() const;  // a pagina foi pedida e ainda esta carregando
@@ -39,7 +39,8 @@ public:
 
     // Avisos e perguntas (um por vez; o dono identifica quem pediu)
     bool Aviso(const void* pDono, const std::string& strTitulo, const std::string& strTexto, const std::vector<std::string>& botoes,
-               std::function<void(unsigned int)> aoClicar);
+               std::function<void(unsigned int)> aoClicar, const char* szCampo = nullptr);
+    const std::string& AvisoCampo() const { return m_strAvisoCampo; }  // texto digitado no campo do aviso (ex.: senha)
     void AvisoFechar(const void* pDono);
     bool AvisoDe(const void* pDono) const { return pDono && m_pAvisoDono == pDono; }
     void Pulso();
@@ -115,4 +116,6 @@ private:
 
     const void*                       m_pAvisoDono = nullptr;
     std::function<void(unsigned int)> m_avisoClique;
+    bool                              m_bAvisoCampo = false;
+    std::string                       m_strAvisoCampo;
 };

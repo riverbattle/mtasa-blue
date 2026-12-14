@@ -92,6 +92,7 @@ private:
     CServerListItem m_Server;
     eWindowType     m_pCurrentWindowType;
     bool            m_bWaitingToActivatePassword;
+    bool            m_bSenhaEnviada = false;  // River Battle: ja tentou uma senha (a proxima pergunta diz que errou)
 
     SString        m_strHost;
     unsigned short m_usPort;
@@ -99,6 +100,7 @@ private:
 
     void Refresh();
     void Connect();
+    bool PedirSenhaRiver(const char* szHost, unsigned short usPort);
     void Reset();
     void ResetServerGUI(CServerListItem* pServer);
 

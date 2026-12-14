@@ -181,6 +181,9 @@ fn versao_menor(a: &str, b: &str) -> bool {
 fn traduzir_erro(texto: &str) -> String {
     let t = texto.trim();
     let b = t.to_lowercase();
+    if b.contains("entrada cancelada") {
+        return "Você cancelou a senha do servidor".into();
+    }
     if b.contains("incorrect password") || b.contains("senha incorreta") {
         return "Senha do servidor incorreta".into();
     }
@@ -535,31 +538,10 @@ async fn jogar_tela() {
             let curto = f.split_once(':').map(|(_, r)| r.trim().to_string()).unwrap_or(f);
             return Err(format!("Feche isto para jogar: {curto}"));
         }
-        // Senha do servidor: so quando o site diz que o servidor esta com senha, e so na hora de abrir o jogo
-        // (uma janelinha do launcher pede; fora disso nao aparece campo nenhum)
-        let (requer, endereco, nome) = com(|t| (t.requer_senha, t.site.as_ref().and_then(|s| s.get("endereco")).and_then(|v| v.as_str()).map(|s| s.to_string()), t.conta.as_ref().map(|c| c.nome.clone())));
-        let senha = if requer {
-            let s = com(|t| t.senha_srv.clone());
-            if s.is_empty() {
-                com(|t| {
-                    t.pergunta = Some(Pergunta::Senha);
-                    t.abrindo = false;
-                });
-                return Ok(());
-            }
-            if let Ok(false) = conferir_senha(est(), s.clone()).await {
-                com(|t| {
-                    t.senha_srv.clear();
-                    t.pergunta = Some(Pergunta::Senha);
-                    t.abrindo = false;
-                    t.aviso = Some(("Senha incorreta".into(), true));
-                });
-                return Ok(());
-            }
-            Some(s)
-        } else {
-            None
-        };
+        // Senha do servidor: o launcher nao pede. Se o servidor estiver com senha, o proprio jogo pede,
+        // numa caixa no estilo do River. O launcher so cuida do modo manutencao.
+        let (endereco, nome) = com(|t| (t.site.as_ref().and_then(|s| s.get("endereco")).and_then(|v| v.as_str()).map(|s| s.to_string()), t.conta.as_ref().map(|c| c.nome.clone())));
+        let senha: Option<String> = None;
         // No jogo, o nome que aparece (e que busca a foto do Discord) e o da conta do River
         if let Some(n) = nome.filter(|n| !n.is_empty()) {
             let mut v = std::collections::HashMap::new();
@@ -567,7 +549,6 @@ async fn jogar_tela() {
             let _ = config_jogo_gravar(est(), v);
         }
         jogar(est(), endereco.clone(), senha)?;
-        com(|t| t.senha_srv.clear());
         logar("jogo_aberto", endereco).await;
         Ok(())
     }
@@ -976,6 +957,47 @@ struct App {
     senha_local: String,
     endereco_local: String,
     des_tudo: bool,
+    icone_ok: bool,
+}
+
+/// Poe o icone do River (o mesmo do .exe) como icone grande e pequeno da janela, para a barra de tarefas
+#[cfg(windows)]
+fn icone_barra_tarefas() -> bool {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    unsafe {
+        let titulo: Vec<u16> = "River Launcher\0".encode_utf16().collect();
+        let mut janela = FindWindowW(std::ptr::null(), titulo.as_ptr());
+        while !janela.is_null() {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(janela, &mut pid);
+            if pid == GetCurrentProcessId() {
+                break;
+            }
+            janela = FindWindowExW(std::ptr::null_mut(), janela, std::ptr::null(), titulo.as_ptr());
+        }
+        if janela.is_null() {
+            return false;
+        }
+        let modulo = GetModuleHandleW(std::ptr::null());
+        // icone de ID 1 dentro do .exe (posto pelo build.rs)
+        let id = 1usize as *const u16;
+        let grande = LoadImageW(modulo, id, IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR);
+        let pequeno = LoadImageW(modulo, id, IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR);
+        if !grande.is_null() {
+            SendMessageW(janela, WM_SETICON, ICON_BIG as usize, grande as isize);
+        }
+        if !pequeno.is_null() {
+            SendMessageW(janela, WM_SETICON, ICON_SMALL as usize, pequeno as isize);
+        }
+        true
+    }
+}
+
+#[cfg(not(windows))]
+fn icone_barra_tarefas() -> bool {
+    true
 }
 
 impl App {
@@ -983,7 +1005,8 @@ impl App {
         // Arrastar a janela pela barra de cima (a janela nao tem moldura do Windows)
         let barra = Rect::from_min_size(area.min, vec2(area.width(), 60.0));
         let arrasto = ui.interact(barra, egui::Id::new("arrastar"), Sense::click_and_drag());
-        if arrasto.drag_started() {
+        // comeca a arrastar ja no clique (sem esperar o mouse andar), e o Windows move a janela
+        if arrasto.is_pointer_button_down_on() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
         let p = ui.painter().clone();
@@ -1446,7 +1469,8 @@ impl App {
         p.rect_filled(area, CornerRadius::ZERO, BG);
         degrade(&p, area, &[(0.0, Color32::from_rgba_unmultiplied(255, 0, 110, 40)), (0.55, Color32::TRANSPARENT), (1.0, Color32::TRANSPARENT)], true);
         let arrasto = ui.interact(area, egui::Id::new("arrastar-ban"), Sense::click_and_drag());
-        if arrasto.drag_started() {
+        // comeca a arrastar ja no clique (sem esperar o mouse andar), e o Windows move a janela
+        if arrasto.is_pointer_button_down_on() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
         let s = |k: &str| b.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -1620,6 +1644,10 @@ static INICIO: OnceLock<f64> = OnceLock::new();
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // Icone grande (barra de tarefas): o eframe so poe o pequeno, entao a barra ficava sem icone
+        if !self.icone_ok {
+            self.icone_ok = icone_barra_tarefas();
+        }
         let inicio = *INICIO.get_or_init(|| ctx.input(|i| i.time));
         // foto do Discord: vira textura aqui, na thread da tela
         let avatar = com(|t| t.avatar_rgba.clone());
@@ -1747,8 +1775,8 @@ pub fn rodar(estado: Estado) {
     if let Some(i) = icone {
         viewport = viewport.with_icon(Arc::new(i));
     }
-    // Placa de video: tenta DirectX 12/Vulkan (wgpu); se o PC nao tiver, tenta OpenGL
-    for renderer in [eframe::Renderer::Wgpu, eframe::Renderer::Glow] {
+    // Placa de video: OpenGL primeiro (arrasta a janela liso no Windows); se o PC nao tiver, DirectX 12/Vulkan (wgpu)
+    for renderer in [eframe::Renderer::Glow, eframe::Renderer::Wgpu] {
         let opcoes = eframe::NativeOptions { viewport: viewport.clone(), renderer, centered: true, ..Default::default() };
         let r = eframe::run_native(
             "River Launcher",
@@ -1766,6 +1794,7 @@ pub fn rodar(estado: Estado) {
                     senha_local: String::new(),
                     endereco_local: String::new(),
                     des_tudo: false,
+                    icone_ok: false,
                 }))
             }),
         );

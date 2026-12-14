@@ -348,7 +348,7 @@ void CRiverEsc::ConsoleLimpar()
 }
 
 bool CRiverEsc::Aviso(const void* pDono, const std::string& strTitulo, const std::string& strTexto, const std::vector<std::string>& botoes,
-                      std::function<void(unsigned int)> aoClicar)
+                      std::function<void(unsigned int)> aoClicar, const char* szCampo)
 {
     if (!Disponivel() || !pDono)
         return false;
@@ -363,8 +363,12 @@ bool CRiverEsc::Aviso(const void* pDono, const std::string& strTitulo, const std
 
     m_pAvisoDono = pDono;
     m_avisoClique = std::move(aoClicar);
-    m_pView->ExecuteJavascript(SString("if (window.riverAviso) riverAviso({ titulo: \"%s\", texto: \"%s\", botoes: [%s] });", *RiverTextoJS(strTitulo),
-                                       *RiverTextoJS(strTexto), strBotoes.c_str()));
+    m_bAvisoCampo = szCampo != nullptr;
+    m_strAvisoCampo.clear();
+    // Com campo (ex.: senha do servidor) a pagina mostra uma caixa de texto e recebe o teclado
+    const SString strCampo = szCampo ? SString(", campo: \"%s\"", *RiverTextoJS(szCampo)) : SString();
+    m_pView->ExecuteJavascript(SString("if (window.riverAviso) riverAviso({ titulo: \"%s\", texto: \"%s\", botoes: [%s]%s });", *RiverTextoJS(strTitulo),
+                                       *RiverTextoJS(strTexto), strBotoes.c_str(), strCampo.c_str()));
     Atualizar();
     return true;
 }
@@ -376,6 +380,7 @@ void CRiverEsc::AvisoFechar(const void* pDono)
 
     m_pAvisoDono = nullptr;
     m_avisoClique = nullptr;
+    m_bAvisoCampo = false;
     if (m_pView)
         m_pView->ExecuteJavascript("if (window.riverAviso) riverAviso(null);");
     Atualizar();
@@ -864,6 +869,7 @@ void CRiverEsc::Executar(const std::vector<std::string>& args)
     {
         if (m_pAvisoDono && m_avisoClique)
         {
+            m_strAvisoCampo = args.size() >= 3 ? args[2].substr(0, 128) : std::string();
             const auto aoClicar = m_avisoClique;
             aoClicar(static_cast<unsigned int>(std::max(0, atoi(args[1].c_str()))));
         }

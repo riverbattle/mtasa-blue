@@ -280,14 +280,17 @@ void CServerInfo::Show(eWindowType WindowType)
 
 void CServerInfo::Show(eWindowType WindowType, const char* szHost, unsigned short usPort, const char* szPassword, CServerListItem* pInitialServerListItem)
 {
-    // River Battle: nem a caixa de senha nem a fila do MTA aparecem. A senha e so no launcher, e
-    // qualquer aviso (senha errada, servidor cheio) vai pro launcher, que mostra no estilo dele.
-    if (WindowType == eWindowTypes::SERVER_INFO_PASSWORD || WindowType == eWindowTypes::SERVER_INFO_QUEUE)
+    // River Battle: a fila do MTA nao aparece; servidor cheio fecha o jogo e o aviso vai pro launcher
+    if (WindowType == eWindowTypes::SERVER_INFO_QUEUE)
     {
-        CCore::GetSingleton().RiverSair(WindowType == eWindowTypes::SERVER_INFO_PASSWORD ? "Disconnected: incorrect password"
-                                                                                         : "O servidor esta cheio, tente de novo");
+        CCore::GetSingleton().RiverSair("O servidor esta cheio, tente de novo");
         return;
     }
+
+    // River Battle: servidor com senha. A senha e pedida aqui no jogo, na tela propria do River (mesmo visual
+    // do launcher). Se a tela do River nao estiver disponivel, cai na janela enxuta do MTA logo abaixo.
+    if (WindowType == eWindowTypes::SERVER_INFO_PASSWORD && PedirSenhaRiver(szHost, usPort))
+        return;
 
     m_pWindow->SetZOrderingEnabled(true);
     m_pWindow->SetVisible(true);
@@ -361,6 +364,37 @@ void CServerInfo::Show(eWindowType WindowType, const char* szHost, unsigned shor
         pInitialServerListItem ? pInitialServerListItem : CCore::GetSingleton().GetLocalGUI()->GetMainMenu()->GetServerBrowser()->FindServer(szHost, usPort);
 
     SetServerInformation(szHost, usPort, szPassword, pInitialServerListItem);
+}
+
+bool CServerInfo::PedirSenhaRiver(const char* szHost, unsigned short usPort)
+{
+    CRiverEsc& tela = CRiverEsc::Instancia();
+    if (!tela.Disponivel() || !szHost || !*szHost)
+        return false;
+
+    m_pWindow->SetVisible(false);
+    m_strHost = szHost;
+    m_usPort = usPort;
+    m_pCurrentWindowType = eWindowTypes::SERVER_INFO_PASSWORD;
+
+    const char* szTexto = m_bSenhaEnviada ? "Senha incorreta, tente de novo" : "O servidor est\xc3\xa1 fechado com senha";
+    return tela.Aviso(this, "Senha do servidor", szTexto, {"Cancelar", "Entrar"},
+                      [this](unsigned int uiBotao)
+                      {
+                          CRiverEsc& t = CRiverEsc::Instancia();
+                          const std::string strSenha = t.AvisoCampo();
+                          t.AvisoFechar(this);
+                          if (uiBotao != 1)
+                          {
+                              CCore::GetSingleton().RiverSair("Entrada cancelada pelo jogador");
+                              return;
+                          }
+                          m_bSenhaEnviada = true;
+                          std::string strNick;
+                          CVARS_GET("nick", strNick);
+                          CCore::GetSingleton().GetConnectManager()->Connect(m_strHost, m_usPort, strNick.c_str(), strSenha.c_str());
+                      },
+                      "Senha");
 }
 
 void CServerInfo::SetServerInformation(const char* szHost, unsigned short usPort, const char* szPassword, CServerListItem* pInitialServerListItem)
