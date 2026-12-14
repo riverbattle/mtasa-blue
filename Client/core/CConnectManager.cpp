@@ -304,7 +304,8 @@ void CConnectManager::DoPulse()
                         strErrorCode = _E("CC27");
                         break;
                     case RID_NO_FREE_INCOMING_CONNECTIONS:
-                        CServerInfo::GetSingletonPtr()->Show(eWindowTypes::SERVER_INFO_QUEUE, m_strHost.c_str(), m_usPort, m_strPassword.c_str());
+                        // River Battle: sem a tela de fila do MTA; o aviso vai pro launcher.
+                        strError = _("Disconnected: the server is currently full");
                         break;
                     case RID_DISCONNECTION_NOTIFICATION:
                         strError = _("Disconnected: disconnected from the server");
@@ -315,11 +316,8 @@ void CConnectManager::DoPulse()
                         strErrorCode = _E("CC29");
                         break;
                     case RID_INVALID_PASSWORD:
-                        // River Battle: sem a caixa de senha do MTA.
-                        if (CRiverEsc::Instancia().Disponivel())
-                            strError = _("Disconnected: incorrect password");
-                        else
-                            CServerInfo::GetSingletonPtr()->Show(eWindowTypes::SERVER_INFO_PASSWORD, m_strHost.c_str(), m_usPort, m_strPassword.c_str());
+                        // River Battle: sem a caixa de senha do MTA. A senha e so no launcher.
+                        strError = _("Disconnected: incorrect password");
                         break;
                     default:
                         strError = _("Disconnected: connection was refused");
@@ -331,7 +329,7 @@ void CConnectManager::DoPulse()
 
                 // River Battle: o jogo nao tem menu proprio. Se a conexao falhar, grava o motivo num
                 // arquivo que o launcher le e fecha o jogo, em vez de deixar o jogador parado numa tela.
-                if (CRiverEsc::Instancia().Disponivel() && strError.length() > 0)
+                if (strError.length() > 0)
                 {
                     FileSave(PathJoin(GetLaunchPath(), "river-erro.txt"), strError);
                     CCore::GetSingleton().GetNetwork()->SetConnectionError(0);

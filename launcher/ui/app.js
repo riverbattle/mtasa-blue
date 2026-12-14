@@ -17,6 +17,19 @@ const versaoMenor = (a, b) => {
   return false;
 };
 
+// Deixa os erros que vem do jogo em portugues e sem o prefixo tecnico.
+function traduzirErro(texto) {
+  const t = String(texto || '').trim();
+  const b = t.toLowerCase();
+  if (b.includes('incorrect password') || b.includes('senha incorreta')) return 'Senha do servidor incorreta';
+  if (b.includes('currently full') || b.includes('cheio')) return 'O servidor está cheio, tente de novo';
+  if (b.includes('launcher foi fechado')) return 'O launcher foi fechado, você saiu do servidor';
+  if (b.includes('timed out')) return 'O servidor não respondeu a tempo';
+  if (b.includes('connection') && b.includes('lost')) return 'A conexão com o servidor caiu';
+  if (b.includes('banned')) return 'Você está banido do servidor';
+  return t.replace(/^(disconnected|desconectado)\s*:\s*/i, '') || 'O jogo fechou com um erro';
+}
+
 function acao() {
   const s = estado.site;
   if (estado.atualizandoLauncher) return { texto: 'Atualizando', parado: true };
@@ -137,7 +150,7 @@ async function pulso() {
   ultimaPresenca = '';
   try {
     const erroJogo = await chamar('erro_do_jogo').catch(() => null);
-    if (erroJogo) { estado.abrindo = false; aviso(erroJogo, true); }
+    if (erroJogo) { estado.abrindo = false; aviso(traduzirErro(erroJogo), true); }
     const r = await chamar('pulso');
     if (r.deslogado) {
       estado.jogando = !!r.jogando;
@@ -379,7 +392,17 @@ el('inst-ok').onclick = async () => {
   // Vigia local rapido: enquanto esta jogando, confere o jogo a cada 2s pelo mutex.
   // Assim, quando o jogador fecha o jogo, o launcher volta na hora em vez de esperar
   // o proximo pulso do servidor (ate 30s).
+  // Vigia de 2s: pega na hora o erro que o jogo deixou (senha errada, desconectado, expulso...)
+  // e percebe quando o jogo fechou, sem esperar o pulso de 30s.
   setInterval(async () => {
+    if (!estado.jogando && !estado.abrindo) return;
+    const erroJogo = await chamar('erro_do_jogo').catch(() => null);
+    if (erroJogo) {
+      estado.jogando = false; estado.abrindo = false;
+      aviso(traduzirErro(erroJogo), true);
+      pintar();
+      return;
+    }
     if (!estado.jogando) return;
     const aberto = await chamar('jogo_esta_aberto').catch(() => true);
     if (!aberto) { estado.jogando = false; estado.abrindo = false; pintar(); }

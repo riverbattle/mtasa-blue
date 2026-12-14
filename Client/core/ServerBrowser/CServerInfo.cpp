@@ -283,8 +283,8 @@ void CServerInfo::Show(eWindowType WindowType, const char* szHost, unsigned shor
     // River Battle: o jogo nao tem menu nem caixa de senha propria. Quem cuida da senha e dos erros e o launcher.
     // Se qualquer caminho tentar abrir a caixa de senha ou a fila do MTA, nao mostramos nada: gravamos o motivo
     // num arquivo que o launcher le e fechamos o jogo. Assim o jogador nunca ve a tela nativa do MTA.
-    if (CRiverEsc::Instancia().Disponivel() &&
-        (WindowType == eWindowTypes::SERVER_INFO_PASSWORD || WindowType == eWindowTypes::SERVER_INFO_QUEUE))
+    // (Sem depender do overlay estar pronto: a caixa de senha aparece antes dele carregar.)
+    if (WindowType == eWindowTypes::SERVER_INFO_PASSWORD || WindowType == eWindowTypes::SERVER_INFO_QUEUE)
     {
         const char* szMotivo = (WindowType == eWindowTypes::SERVER_INFO_PASSWORD) ? "Senha incorreta" : "O servidor esta cheio, tente de novo";
         FileSave(PathJoin(GetLaunchPath(), "river-erro.txt"), szMotivo);

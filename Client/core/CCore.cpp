@@ -812,19 +812,18 @@ void CCore::RemoveMessageBox(bool bNextFrame)
 //
 void CCore::ShowErrorMessageBox(const SString& strTitle, SString strMessage, const SString& strTroubleLink)
 {
-    if (strTroubleLink.empty())
-    {
-        CCore::GetSingleton().ShowMessageBox(strTitle, strMessage, MB_BUTTON_OK | MB_ICON_ERROR);
-    }
-    else
-    {
-        CQuestionBox* pQuestionBox = CCore::GetSingleton().GetLocalGUI()->GetMainMenu()->GetQuestionWindow();
-        pQuestionBox->Reset();
-        pQuestionBox->SetTitle(strTitle);
-        pQuestionBox->SetMessage(strMessage);
-        pQuestionBox->SetOnLineHelpOption(strTroubleLink);
-        pQuestionBox->Show();
-    }
+    // River Battle: nenhum erro aparece dentro do jogo. Desconectado, expulso, banido, conexao caiu,
+    // tempo esgotado, erro fatal: tudo isso passa por aqui. Gravamos o motivo num arquivo que o
+    // launcher le e mostra na tela dele, e fechamos o jogo. O link de ajuda do MTA nao se aplica.
+    (void)strTroubleLink;
+    SString strMotivo = strMessage;
+    const size_t uiCodigo = strMotivo.find(" \nCode:");
+    if (uiCodigo != SString::npos)
+        strMotivo = strMotivo.substr(0, uiCodigo);
+    if (strMotivo.empty())
+        strMotivo = strTitle;
+    FileSave(PathJoin(GetLaunchPath(), "river-erro.txt"), strMotivo);
+    Quit();
 }
 
 //
@@ -1484,7 +1483,6 @@ void CCore::DoPostFramePulse()
     // a forca no Gerenciador de Tarefas), o jogo se fecha sozinho. Isso faz "fechar o launcher = cair
     // do servidor" valer ate contra quem mata o launcher na marra, porque o launcher nao consegue mais
     // fechar o jogo nesse caso. Pedimos duas faltas seguidas pra nao fechar por um engano momentaneo.
-    if (CRiverEsc::Instancia().Disponivel())
     {
         static long long llUltimaConferenciaLauncher = 0;
         static int       iLauncherSumido = 0;
@@ -1493,9 +1491,13 @@ void CCore::DoPostFramePulse()
         {
             llUltimaConferenciaLauncher = llAgora;
             HANDLE hLauncher = OpenMutexW(SYNCHRONIZE, FALSE, L"RiverLauncherVivo");
+            // So conta como "launcher sumiu" se o mutex nao existe. Se existe mas o Windows negou o
+            // acesso (diferenca de permissao entre os processos), o launcher esta vivo.
+            const bool bSumiu = !hLauncher && GetLastError() == ERROR_FILE_NOT_FOUND;
             if (hLauncher)
-            {
                 CloseHandle(hLauncher);
+            if (!bSumiu)
+            {
                 iLauncherSumido = 0;
             }
             else if (++iLauncherSumido >= 2)
