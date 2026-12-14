@@ -822,8 +822,7 @@ void CCore::ShowErrorMessageBox(const SString& strTitle, SString strMessage, con
         strMotivo = strMotivo.substr(0, uiCodigo);
     if (strMotivo.empty())
         strMotivo = strTitle;
-    FileSave(PathJoin(GetLaunchPath(), "river-erro.txt"), strMotivo);
-    Quit();
+    RiverSair(strMotivo);
 }
 
 //
@@ -1478,11 +1477,12 @@ void CCore::DoPostFramePulse()
     GetGraphStats()->Draw();
     m_pConnectManager->DoPulse();
 
-    // River Battle: o jogo so vive enquanto o launcher viver. O launcher segura um mutex chamado
-    // "RiverLauncherVivo". A cada 2s conferimos esse mutex; se ele sumir (launcher fechado, inclusive
-    // a forca no Gerenciador de Tarefas), o jogo se fecha sozinho. Isso faz "fechar o launcher = cair
-    // do servidor" valer ate contra quem mata o launcher na marra, porque o launcher nao consegue mais
-    // fechar o jogo nesse caso. Pedimos duas faltas seguidas pra nao fechar por um engano momentaneo.
+    // River Battle: o jogo so vive enquanto o launcher viver (fechar o launcher = cair do servidor).
+    // O launcher passa o numero do processo dele no river.token; a cada 2s conferimos se esse
+    // processo ainda existe. Funciona mesmo se o launcher for morto a forca, e nao depende de
+    // nomes de objetos do Windows (que podem nao ser visiveis entre processos com permissoes
+    // diferentes). Pedimos duas faltas seguidas pra nao fechar por engano.
+    if (const DWORD dwPidLauncher = RiverPidLauncher())
     {
         static long long llUltimaConferenciaLauncher = 0;
         static int       iLauncherSumido = 0;
@@ -1490,21 +1490,22 @@ void CCore::DoPostFramePulse()
         if (llAgora > llUltimaConferenciaLauncher + 2000)
         {
             llUltimaConferenciaLauncher = llAgora;
-            HANDLE hLauncher = OpenMutexW(SYNCHRONIZE, FALSE, L"RiverLauncherVivo");
-            // So conta como "launcher sumiu" se o mutex nao existe. Se existe mas o Windows negou o
-            // acesso (diferenca de permissao entre os processos), o launcher esta vivo.
-            const bool bSumiu = !hLauncher && GetLastError() == ERROR_FILE_NOT_FOUND;
+            bool   bVivo = true;
+            HANDLE hLauncher = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, dwPidLauncher);
             if (hLauncher)
+            {
+                DWORD dwSaida = 0;
+                if (GetExitCodeProcess(hLauncher, &dwSaida) && dwSaida != STILL_ACTIVE)
+                    bVivo = false;
                 CloseHandle(hLauncher);
-            if (!bSumiu)
-            {
+            }
+            else if (GetLastError() == ERROR_INVALID_PARAMETER)
+                bVivo = false;  // processo nao existe mais (acesso negado conta como vivo)
+
+            if (bVivo)
                 iLauncherSumido = 0;
-            }
             else if (++iLauncherSumido >= 2)
-            {
-                FileSave(PathJoin(GetLaunchPath(), "river-erro.txt"), "O launcher foi fechado");
-                Quit();
-            }
+                RiverSair("O launcher foi fechado");
         }
     }
 
@@ -1796,6 +1797,32 @@ SString CCore::RiverSenhaServidor()
     if (linhas.size() < 2)
         return "";
     return linhas[1].Replace("\r", "").TrimEnd(" ");
+}
+
+// O launcher grava na terceira linha do river.token o numero do processo dele. O jogo usa isso pra
+// saber se o launcher continua aberto. Sem esse numero (launcher antigo), a checagem fica desligada.
+DWORD CCore::RiverPidLauncher()
+{
+    static bool  bLido = false;
+    static DWORD dwPid = 0;
+    if (bLido)
+        return dwPid;
+    bLido = true;
+    SString strToken;
+    if (!FileLoad(PathJoin(GetLaunchPath(), "river.token"), strToken))
+        return 0;
+    std::vector<SString> linhas;
+    strToken.Split("\n", linhas);
+    if (linhas.size() >= 3)
+        dwPid = static_cast<DWORD>(atoi(linhas[2].Replace("\r", "").TrimEnd(" ").c_str()));
+    return dwPid;
+}
+
+void CCore::RiverSair(const SString& strMotivo)
+{
+    FileSave(PathJoin(GetLaunchPath(), "river-erro.txt"), strMotivo);
+    FileAppend(PathJoin(GetLaunchPath(), "MTA", "logs", "river.log"), SString("[%s] saiu: %s\n", *GetLocalTimeString(true), *strMotivo));
+    Quit();
 }
 
 SString CCore::GetConnectCommandFromURI(const char* szURI)

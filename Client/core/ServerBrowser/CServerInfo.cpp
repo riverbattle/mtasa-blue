@@ -287,8 +287,7 @@ void CServerInfo::Show(eWindowType WindowType, const char* szHost, unsigned shor
     if (WindowType == eWindowTypes::SERVER_INFO_PASSWORD || WindowType == eWindowTypes::SERVER_INFO_QUEUE)
     {
         const char* szMotivo = (WindowType == eWindowTypes::SERVER_INFO_PASSWORD) ? "Senha incorreta" : "O servidor esta cheio, tente de novo";
-        FileSave(PathJoin(GetLaunchPath(), "river-erro.txt"), szMotivo);
-        CCore::GetSingleton().Quit();
+        CCore::GetSingleton().RiverSair(szMotivo);
         return;
     }
 

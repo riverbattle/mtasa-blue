@@ -703,7 +703,9 @@ fn jogar(estado: tauri::State<'_, Estado>, endereco: Option<String>, senha: Opti
     let marca = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let senha = senha.unwrap_or_default();
     let senha = senha.trim();
-    let conteudo = if senha.is_empty() { format!("{marca:x}") } else { format!("{marca:x}\n{senha}") };
+    // Linha 1: marca de tempo. Linha 2: senha do servidor (pode ficar vazia). Linha 3: numero do
+    // processo do launcher, que o jogo confere pra se fechar se o launcher for fechado.
+    let conteudo = format!("{marca:x}\n{senha}\n{}", std::process::id());
     std::fs::write(pasta.join(ARQUIVO_TOKEN), conteudo).map_err(|_| "Não consegui preparar o jogo para abrir".to_string())?;
     // Registro do Windows e serviço do anticheat: uma vez só, com um único pedido de permissão
     if !sistema_pronto(&pasta) {
