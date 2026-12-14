@@ -608,6 +608,37 @@ async fn sair_conta(estado: tauri::State<'_, Estado>) -> Result<(), String> {
     Ok(())
 }
 
+// Nome do PC e usuario do Windows, pra os logs dizerem de qual maquina veio cada evento.
+fn identidade_pc() -> String {
+    let pc = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "?".into());
+    let usuario = std::env::var("USERNAME").unwrap_or_else(|_| "?".into());
+    format!("{pc} ({usuario})")
+}
+
+// Manda um evento pro site, que escreve o log em Components V2 no Discord: abriu o jogo, anticheat
+// ativo, anticheat pegou, jogo fechou, launcher fechado. Sem token (deslogado) nao manda nada.
+#[tauri::command]
+async fn log_evento(estado: tauri::State<'_, Estado>, tipo: String, detalhe: Option<String>) -> Result<(), String> {
+    let Some(token) = estado.ler().token else { return Ok(()) };
+    let corpo = json!({
+        "token": token,
+        "tipo": tipo,
+        "detalhe": detalhe.unwrap_or_default(),
+        "pc": identidade_pc(),
+        "versao": VERSAO,
+        "cliente": estado.cliente_instalado(),
+    });
+    let _ = pedir(&estado, true, "/api/launcher/evento", corpo).await;
+    Ok(())
+}
+
+// Varredura do anticheat sob demanda (o launcher chama a cada 10s enquanto o jogo esta aberto),
+// pra pegar trapaca na hora em vez de esperar o pulso de 30s.
+#[tauri::command]
+fn anticheat_varrer(estado: tauri::State<'_, Estado>) -> Vec<String> {
+    varrer_trapacas(&estado)
+}
+
 // Mata o jogo a forca (pelos dois nomes possiveis do executavel). Usado quando o launcher fecha:
 // fechar o launcher = cair do servidor.
 #[cfg(windows)]
@@ -919,6 +950,8 @@ fn main() {
             config_jogo_gravar,
             launcher_atualizar,
             jogo_esta_aberto,
+            log_evento,
+            anticheat_varrer,
             presenca,
             instalar,
             abrir_pasta,

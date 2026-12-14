@@ -228,6 +228,11 @@ async function baixar() {
   pintar();
 }
 
+// Logs do launcher: cada evento vira um log em Components V2 no Discord (o site escreve).
+function logar(tipo, detalhe) {
+  return chamar('log_evento', { tipo, detalhe: detalhe ? String(detalhe) : null }).catch(() => {});
+}
+
 async function jogar() {
   estado.abrindo = true; pintar();
   try {
@@ -240,6 +245,7 @@ async function jogar() {
       if (ok === false) { aviso('Senha incorreta', true); estado.abrindo = false; pintar(); return; }
     }
     await chamar('jogar', { endereco: estado.site && estado.site.endereco, senha: estado.requerSenha ? estado.senhaSrv : null });
+    logar('jogo_aberto', estado.site && estado.site.endereco);
   } catch (e) {
     aviso(String(e), true);
     estado.abrindo = false;
@@ -274,7 +280,11 @@ el('btn-manut').onclick = async () => {
   pintar();
 };
 el('btn-min').onclick = () => chamar('minimizar');
-el('btn-fechar').onclick = () => chamar('fechar');
+el('btn-fechar').onclick = async () => {
+  // Registra antes de sair (fechar o launcher derruba o jogo). Espera no maximo 2s pelo site.
+  await Promise.race([logar('launcher_fechado', estado.jogando ? 'com o jogo aberto' : 'sem jogo aberto'), new Promise(r => setTimeout(r, 2000))]);
+  chamar('fechar');
+};
 el('btn-config').onclick = el('conta').onclick = () => { el('painel').hidden = false; carregarConfig(); };
 el('painel-fechar').onclick = () => { el('painel').hidden = true; };
 el('painel').onclick = e => { if (e.target === el('painel')) el('painel').hidden = true; };
@@ -394,17 +404,35 @@ el('inst-ok').onclick = async () => {
   // o proximo pulso do servidor (ate 30s).
   // Vigia de 2s: pega na hora o erro que o jogo deixou (senha errada, desconectado, expulso...)
   // e percebe quando o jogo fechou, sem esperar o pulso de 30s.
+  let ultimaVarredura = 0;
+  const fimDeJogo = motivo => {
+    if (estado.acLogado) logar('jogo_fechado', motivo);
+    estado.acLogado = false; estado.acAchados = '';
+    estado.jogando = false; estado.abrindo = false;
+    pintar();
+  };
   setInterval(async () => {
     if (!estado.jogando && !estado.abrindo) return;
     const erroJogo = await chamar('erro_do_jogo').catch(() => null);
     if (erroJogo) {
-      estado.jogando = false; estado.abrindo = false;
-      aviso(traduzirErro(erroJogo), true);
-      pintar();
+      const msg = traduzirErro(erroJogo);
+      aviso(msg, true);
+      if (!estado.acLogado) logar('jogo_fechado', msg);
+      fimDeJogo(msg);
       return;
     }
     if (!estado.jogando) return;
+    // Jogo confirmado aberto: o anticheat do launcher passa a vigiar (loga uma vez por sessao).
+    if (!estado.acLogado) { estado.acLogado = true; logar('anticheat_ativo'); }
     const aberto = await chamar('jogo_esta_aberto').catch(() => true);
-    if (!aberto) { estado.jogando = false; estado.abrindo = false; pintar(); }
+    if (!aberto) { fimDeJogo('fechou normalmente'); return; }
+    // Varredura do anticheat a cada 10s; so loga quando aparece algo novo.
+    if (Date.now() - ultimaVarredura >= 10000) {
+      ultimaVarredura = Date.now();
+      const achados = await chamar('anticheat_varrer').catch(() => []);
+      const lista = (achados || []).join(', ');
+      if (lista && lista !== estado.acAchados) logar('anticheat_pegou', lista);
+      estado.acAchados = lista;
+    }
   }, 2000);
 })();
