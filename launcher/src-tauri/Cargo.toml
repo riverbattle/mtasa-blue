@@ -1,6 +1,6 @@
 [package]
 name = "river-launcher"
-version = "0.6.7"
+version = "0.7.0"
 description = "Launcher do River Battle"
 edition = "2021"
 
@@ -18,11 +18,13 @@ open = "5"
 sha2 = "0.10"
 discord-rich-presence = "0.2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+base64 = "0.22"
+ed25519-dalek = "2"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"
 mslnk = "0.1"
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_WindowsAndMessaging", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_Diagnostics_Debug", "Win32_Graphics_Gdi"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_WindowsAndMessaging", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_Diagnostics_Debug", "Win32_Graphics_Gdi", "Win32_System_Memory", "Win32_Security", "Win32_Security_WinTrust", "Win32_Security_Cryptography", "Win32_Storage_Xps"] }
 
 [profile.release]
 opt-level = "s"

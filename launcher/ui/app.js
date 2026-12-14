@@ -156,7 +156,7 @@ async function pulso() {
     const r = await chamar('pulso');
     if (r.deslogado) {
       estado.jogando = !!r.jogando;
-      if (estado.logado) aviso('Sua sessão acabou, entre de novo com o Discord', true);
+      if (estado.logado) aviso(r.motivo && /banid/i.test(r.motivo) ? r.motivo : 'Sua sessão acabou, entre de novo com o Discord', true);
       estado.logado = false; estado.conta = null;
     } else {
       estado.semSite = false;
@@ -234,20 +234,21 @@ function logar(tipo, detalhe) {
   return chamar('log_evento', { tipo, detalhe: detalhe ? String(detalhe) : null }).catch(() => {});
 }
 
-// Anticheat: varre, e quando aparece algo novo manda o log com print da tela. Devolve o primeiro
-// achado forte (trapaca clara), se houver.
+// Anticheat: varre e manda cada achado novo para o site como deteccao padronizada (categoria,
+// severidade, confianca, modulo). O primeiro achado da varredura leva o print da tela. Achado forte
+// fecha o jogo (estado BLOCKED); banimento e sempre decisao da equipe no painel.
 async function anticheatVarrer() {
   if (!estado.acVistos) estado.acVistos = new Set();
   const achados = await chamar('anticheat_varrer').catch(() => []) || [];
   const novos = achados.filter(a => !estado.acVistos.has(a.texto));
   novos.forEach(a => estado.acVistos.add(a.texto));
   const fortes = achados.filter(a => a.forte);
-  const novosFortes = novos.filter(a => a.forte);
-  if (novos.length) {
+  for (const [i, a] of novos.slice(0, 4).entries()) {
     await chamar('log_evento', {
-      tipo: novosFortes.length ? 'anticheat_pegou' : 'anticheat_suspeita',
-      detalhe: novos.map(a => a.texto).join('\n'),
-      print: true,
+      tipo: a.forte ? 'anticheat_pegou' : 'anticheat_suspeita',
+      detalhe: a.texto,
+      print: i === 0,
+      deteccao: { categoria: a.categoria, severidade: a.severidade, confianca: a.confianca, modulo: a.modulo, bloqueou: !!a.forte },
     }).catch(() => {});
   }
   return { forte: fortes.length ? fortes[0].texto : '' };
@@ -258,6 +259,7 @@ async function jogar() {
   try {
     await pulso();
     if (estado.alerta) return;
+    if (estado.launcherAlterado) { aviso('Este River Launcher foi alterado. Baixe de novo em jogueriver.pro/launcher', true); estado.abrindo = false; pintar(); return; }
     // Anticheat antes de abrir: com trapaca aberta, o jogo nem abre
     const pre = await anticheatVarrer();
     if (pre.forte) { aviso('Feche isto para jogar: ' + pre.forte.replace(/^[^:]*:\s*/, ''), true); estado.abrindo = false; pintar(); return; }
@@ -435,6 +437,12 @@ el('inst-ok').onclick = async () => {
   }
   await pulso();
   logar('launcher_aberto');
+  // O proprio launcher confere se o .exe e o publicado; alterado nao abre o jogo
+  chamar('launcher_conferir').then(motivo => {
+    if (!motivo) return;
+    estado.launcherAlterado = true;
+    chamar('log_evento', { tipo: 'launcher_alterado', detalhe: motivo, print: false, deteccao: { categoria: 'integridade', severidade: 'CRITICAL', confianca: 90, modulo: 'launcher', bloqueou: true } }).catch(() => {});
+  }).catch(() => {});
   setInterval(pulso, 30000);
   setInterval(buscarSite, 120000);
   // Vigia local rapido: enquanto esta jogando, confere o jogo a cada 2s pelo mutex.

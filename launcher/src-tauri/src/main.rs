@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod anticheat;
+mod chaves;
 mod hwid;
+mod seguranca;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -66,6 +68,9 @@ struct Manifesto {
     url: String,
     sha256: String,
     tamanho: u64,
+    // Assinatura Ed25519 de "versao|url|sha256|tamanho", feita no GitHub com o segredo RIVER_ASSINATURA.
+    #[serde(default)]
+    assinatura: String,
 }
 
 struct Estado {
@@ -77,21 +82,14 @@ struct Estado {
     manifesto: Mutex<Option<String>>,
     baixando: AtomicBool,
     presenca: Mutex<std::sync::mpsc::Sender<(String, String)>>,
-    // Logs direto pro Discord: (url da webhook, cabecalho, jogador, id da conta, discord), vindos do pulso
-    log_destino: Mutex<Option<LogDestino>>,
+    // Anticheat: o que existia na memoria do jogo quando ele abriu
+    memoria: Mutex<anticheat::Memoria>,
+    // Chaves dos resources protegidos, publicadas para o jogo (memoria da sessao do Windows)
+    chaves: Mutex<chaves::Chaves>,
     // Aberto pelo "Desinstalar" do Windows (argumento --desinstalar)
     desinstalar: bool,
     // Identificacao do PC (banimento por PC), lida uma vez por abertura do launcher
     hwid: Mutex<Option<Vec<hwid::Componente>>>,
-}
-
-#[derive(Clone, Default)]
-struct LogDestino {
-    url: String,
-    cabecalho: String,
-    nome: String,
-    conta: i64,
-    discord: String,
 }
 
 impl Estado {
@@ -405,6 +403,9 @@ async fn buscar_manifesto(estado: &Estado) -> Result<Manifesto, String> {
     if !origem_ok || !hash_ok || !versao_ok || m.tamanho == 0 {
         return Err("O pacote do jogo veio com dados inválidos".into());
     }
+    if !seguranca::manifesto_confiavel(&m.versao, &m.url, &m.sha256, m.tamanho, &m.assinatura) {
+        return Err("O pacote do jogo não tem a assinatura do River. Tente de novo mais tarde".into());
+    }
     Ok(m)
 }
 
@@ -606,31 +607,24 @@ async fn pulso(estado: tauri::State<'_, Estado>) -> Result<Value, String> {
     let achados = varrer_trapacas(&estado);
 
     let pc = hwid_do_pc(&estado).await;
-    let corpo = json!({ "token": token, "versao": VERSAO, "cliente": estado.cliente_instalado(), "jogando": jogando, "achados": achados, "hwid": pc });
+    let corpo = json!({ "token": token, "versao": VERSAO, "cliente": estado.cliente_instalado(), "jogando": jogando, "achados": achados, "hwid": pc, "exe": seguranca::hash_do_proprio_exe() });
     let (status, mut valor) = pedir(&estado, true, "/api/launcher/pulso", corpo).await?;
     if status == 401 {
         estado.gravar(|d| d.token = None);
-        return Ok(json!({ "deslogado": true, "jogando": jogando }));
+        estado.chaves.lock().unwrap().limpar();
+        return Ok(json!({ "deslogado": true, "jogando": jogando, "motivo": valor.get("erro").cloned().unwrap_or(Value::Null) }));
     }
     if status != 200 {
         return Err(erro_de(&valor, "O site não respondeu"));
     }
-    // Guarda pra onde mandar os logs (so chega pra launcher logado)
-    let url = valor.pointer("/log/url").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    *estado.log_destino.lock().unwrap() = if url.starts_with("https://") {
-        Some(LogDestino {
-            url,
-            cabecalho: valor.pointer("/log/header").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-            nome: valor.pointer("/conta/nome").and_then(|v| v.as_str()).unwrap_or("Jogador").to_string(),
-            conta: valor.pointer("/conta/id").and_then(|v| v.as_i64()).unwrap_or(0),
-            discord: valor.pointer("/conta/discord").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        })
-    } else {
-        None
-    };
+    // Chaves dos resources protegidos: busca no primeiro pulso e depois a cada 5 minutos (chave revogada some)
+    if estado.chaves.lock().unwrap().precisa_buscar() {
+        if let Ok((200, v)) = pedir(&estado, true, "/api/launcher/chaves", json!({ "token": token })).await {
+            estado.chaves.lock().unwrap().publicar(v.get("chaves").and_then(|c| c.as_array()).cloned().unwrap_or_default());
+        }
+    }
     if let Some(obj) = valor.as_object_mut() {
         obj.insert("jogando".into(), json!(jogando));
-        obj.remove("log");
     }
     Ok(valor)
 }
@@ -658,6 +652,7 @@ async fn sair_conta(estado: tauri::State<'_, Estado>) -> Result<(), String> {
         let _ = pedir(&estado, true, "/api/launcher/sair", json!({ "token": token })).await;
     }
     estado.gravar(|d| d.token = None);
+    estado.chaves.lock().unwrap().limpar();
     Ok(())
 }
 
@@ -668,104 +663,53 @@ fn identidade_pc() -> String {
     format!("{pc} ({usuario})")
 }
 
-// Manda um evento pro site, que escreve o log em Components V2 no Discord: abriu o jogo, anticheat
-// ativo, anticheat pegou, jogo fechou, launcher fechado. Sem token (deslogado) nao manda nada.
-// Titulo e rotulo de cada evento do launcher (igual ao site).
-fn evento_info(tipo: &str) -> Option<(&'static str, Option<&'static str>)> {
-    Some(match tipo {
-        "launcher_aberto" => ("🟢 Abriu o launcher", None),
-        "jogo_aberto" => ("🎮 Abriu o jogo", Some("Servidor")),
-        "anticheat_ativo" => ("🛡️ Anticheat ativo", None),
-        "anticheat_pegou" => ("🚨 Anticheat pegou trapaça", Some("Detalhes")),
-        "anticheat_suspeita" => ("⚠️ Anticheat: suspeita", Some("Detalhes")),
-        "jogo_fechado" => ("Jogo fechado", Some("Motivo")),
-        "launcher_fechado" => ("Fechou o launcher", Some("Situação")),
-        _ => return None,
-    })
+// Manda um evento pro SITE, que grava no painel e escreve o log em Components V2 no Discord.
+// O launcher nao tem webhook nenhum: credencial do Discord nunca fica no PC do jogador.
+// Deteccao vai padronizada (categoria, severidade, confianca, modulo) e, se pedido, com o print da tela
+// e o hash SHA-256 dele, que o site confere antes de guardar como evidencia.
+#[derive(Deserialize)]
+struct Deteccao {
+    categoria: String,
+    severidade: String,
+    confianca: u8,
+    modulo: String,
+    #[serde(default)]
+    bloqueou: bool,
 }
 
-// Data e hora de Brasilia (UTC-3), no formato dos logs do site.
-fn hora_br() -> String {
-    let s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0) - 3 * 3600;
-    let (dias, resto) = (s.div_euclid(86400), s.rem_euclid(86400));
-    // dias desde 1970 -> data (algoritmo civil de Howard Hinnant)
-    let z = dias + 719468;
-    let era = z.div_euclid(146097);
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let dia = doy - (153 * mp + 2) / 5 + 1;
-    let mes = if mp < 10 { mp + 3 } else { mp - 9 };
-    let ano = yoe + era * 400 + if mes <= 2 { 1 } else { 0 };
-    format!("{dia:02}/{mes:02}/{ano} {:02}:{:02}:{:02}", resto / 3600, (resto % 3600) / 60, resto % 60)
-}
-
-// Manda um evento: direto pro Discord (Components V2, mesmo visual dos logs do site) e pro site,
-// que grava no painel (aba Logs). Se o envio direto funcionar, o site nao manda de novo pro Discord.
 #[tauri::command]
-async fn log_evento(estado: tauri::State<'_, Estado>, tipo: String, detalhe: Option<String>, print: Option<bool>) -> Result<(), String> {
+async fn log_evento(estado: tauri::State<'_, Estado>, tipo: String, detalhe: Option<String>, print: Option<bool>, deteccao: Option<Deteccao>) -> Result<(), String> {
     let Some(token) = estado.ler().token else { return Ok(()) };
-    let Some((titulo, rotulo)) = evento_info(&tipo) else { return Ok(()) };
-    let detalhe = detalhe.unwrap_or_default();
-    let pc = identidade_pc();
-    let cliente = estado.cliente_instalado();
-    let destino = estado.log_destino.lock().unwrap().clone();
-
-    let mut enviado = false;
-    if let Some(d) = destino {
-        let limpar = |t: &str| t.replace('`', "'").chars().take(700).collect::<String>();
-        let mut linhas = vec![format!("**Jogador:** **{}**{}", limpar(&d.nome), if d.conta > 0 { format!(" (`#{}`)", d.conta) } else { String::new() })];
-        if !d.discord.is_empty() {
-            linhas.push(format!("**Discord:** <@{0}> (`{0}`)", d.discord));
-        }
-        if let Some(r) = rotulo {
-            linhas.push(format!("**{r}:** {}", if detalhe.is_empty() { "-".to_string() } else { limpar(&detalhe) }));
-        }
-        linhas.push(format!("**PC:** {}", limpar(&pc)));
-        linhas.push(format!("**Launcher:** {VERSAO}"));
-        if let Some(c) = cliente.as_ref() {
-            linhas.push(format!("**Jogo:** {c}"));
-        }
-        let cabecalho = if d.cabecalho.is_empty() { "# Logs - River Battle".to_string() } else { d.cabecalho.clone() };
-        // Anticheat: print da tela do jogador junto do log
-        let foto = if print == Some(true) { tauri::async_runtime::spawn_blocking(anticheat::print_jpeg).await.ok().flatten() } else { None };
-        let mut partes = vec![
-            json!({ "type": 10, "content": cabecalho }),
-            json!({ "type": 14, "divider": true, "spacing": 1 }),
-            json!({ "type": 10, "content": format!("### {}\n{}", titulo.to_uppercase(), linhas.join("\n")) }),
-        ];
-        if foto.is_some() {
-            partes.push(json!({ "type": 12, "items": [{ "media": { "url": "attachment://print.jpg" }, "description": "Print da tela do jogador" }] }));
-        }
-        partes.push(json!({ "type": 10, "content": format!("-# River Battle • Launcher • {}", hora_br()) }));
-        let mut corpo = json!({ "flags": 32768, "components": [{ "type": 17, "components": partes }] });
-        let url = format!("{}{}with_components=true", d.url, if d.url.contains('?') { "&" } else { "?" });
-        let resposta = match foto {
-            Some(jpg) => {
-                corpo["attachments"] = json!([{ "id": 0, "filename": "print.jpg" }]);
-                let arquivo = reqwest::multipart::Part::bytes(jpg).file_name("print.jpg").mime_str("image/jpeg").map_err(|e| e.to_string())?;
-                let form = reqwest::multipart::Form::new().text("payload_json", corpo.to_string()).part("files[0]", arquivo);
-                estado.http_download.post(url).multipart(form).send().await
-            }
-            None => estado.http.post(url).json(&corpo).send().await,
-        };
-        if let Ok(r) = resposta {
-            enviado = r.status().is_success();
-        }
-    }
-
+    let foto = if print == Some(true) { tauri::async_runtime::spawn_blocking(anticheat::print_evidencia).await.ok().flatten() } else { None };
     let corpo = json!({
         "token": token,
         "tipo": tipo,
-        "detalhe": detalhe,
-        "pc": pc,
+        "detalhe": detalhe.unwrap_or_default(),
+        "pc": identidade_pc(),
         "versao": VERSAO,
-        "cliente": cliente,
-        "enviadoDiscord": enviado,
+        "cliente": estado.cliente_instalado(),
+        "deteccao": deteccao.map(|d| json!({ "categoria": d.categoria, "severidade": d.severidade, "confianca": d.confianca, "modulo": d.modulo, "bloqueou": d.bloqueou })),
+        "print": foto,
     });
-    let _ = pedir(&estado, true, "/api/launcher/evento", corpo).await;
+    // O print pode ter algumas centenas de KB: usa o cliente sem limite curto de tempo
+    let _ = estado.http_download.post(format!("{SITE}/api/launcher/evento")).timeout(Duration::from_secs(40)).json(&corpo).send().await;
     Ok(())
+}
+
+// O proprio launcher foi alterado? Compara o hash do .exe instalado com o publicado (launcher.json) para a
+// mesma versao. Devolve o motivo quando nao bate; None quando confere ou nao da pra conferir.
+#[tauri::command]
+async fn launcher_conferir(estado: tauri::State<'_, Estado>) -> Result<Option<String>, String> {
+    if cfg!(debug_assertions) {
+        return Ok(None);
+    }
+    let Some(meu) = seguranca::hash_do_proprio_exe() else { return Ok(None) };
+    let Ok(resp) = estado.http.get(MANIFESTO_LAUNCHER).send().await else { return Ok(None) };
+    let Ok(m) = resp.json::<Manifesto>().await else { return Ok(None) };
+    if m.versao != VERSAO || !seguranca::manifesto_confiavel(&m.versao, &m.url, &m.sha256, m.tamanho, &m.assinatura) {
+        return Ok(None);
+    }
+    Ok(if m.sha256.eq_ignore_ascii_case(&meu) { None } else { Some(format!("o River Launcher.exe deste PC não é o publicado (sha256 {})", &meu[..16])) })
 }
 
 // Varredura do anticheat sob demanda (o launcher chama a cada 10s enquanto o jogo esta aberto),
@@ -775,19 +719,21 @@ async fn anticheat_varrer(estado: tauri::State<'_, Estado>) -> Result<Vec<antich
     let extras = estado.proibidos.lock().unwrap().clone();
     let pasta = estado.pasta_cliente();
     let base = estado.ler().integridade.filter(|b| !b.is_empty());
-    let (achados, nova_base) = tauri::async_runtime::spawn_blocking(move || {
-        let mut achados = anticheat::varrer(&extras, &pasta);
+    let mut memoria = std::mem::take(&mut *estado.memoria.lock().unwrap());
+    let (achados, nova_base, memoria) = tauri::async_runtime::spawn_blocking(move || {
+        let mut achados = anticheat::varrer(&extras, &pasta, &mut memoria);
         match base {
             Some(b) => {
                 achados.extend(anticheat::conferir_integridade(&pasta, &b));
-                (achados, None)
+                (achados, None, memoria)
             }
             // Instalado antes desta versao: a primeira varredura vira a referencia
-            None => (achados, Some(anticheat::base_integridade(&pasta))),
+            None => (achados, Some(anticheat::base_integridade(&pasta)), memoria),
         }
     })
     .await
     .map_err(|_| "Falha na varredura".to_string())?;
+    *estado.memoria.lock().unwrap() = memoria;
     if let Some(b) = nova_base {
         estado.gravar(|d| d.integridade = Some(b));
     }
@@ -960,7 +906,11 @@ async fn launcher_atualizar(app: tauri::AppHandle, estado: tauri::State<'_, Esta
         return Ok(false);
     }
     let Ok(m) = resp.json::<Manifesto>().await else { return Ok(false) };
-    let confiavel = ORIGENS_CLIENTE.iter().any(|o| m.url.starts_with(o)) && m.sha256.len() == 64 && m.tamanho > 0 && m.tamanho < 60_000_000;
+    let confiavel = ORIGENS_CLIENTE.iter().any(|o| m.url.starts_with(o))
+        && m.sha256.len() == 64
+        && m.tamanho > 0
+        && m.tamanho < 60_000_000
+        && seguranca::manifesto_confiavel(&m.versao, &m.url, &m.sha256, m.tamanho, &m.assinatura);
     if !confiavel || !versao_maior(&m.versao, VERSAO) {
         return Ok(false);
     }
@@ -1190,7 +1140,8 @@ fn main() {
                 manifesto: Mutex::new(None),
                 baixando: AtomicBool::new(false),
                 presenca: Mutex::new(iniciar_presenca()),
-                log_destino: Mutex::new(None),
+                memoria: Mutex::new(anticheat::Memoria::default()),
+                chaves: Mutex::new(chaves::Chaves::default()),
                 desinstalar: std::env::args().any(|a| a == "--desinstalar"),
                 hwid: Mutex::new(None),
             });
@@ -1222,6 +1173,7 @@ fn main() {
             launcher_atualizar,
             jogo_esta_aberto,
             log_evento,
+            launcher_conferir,
             anticheat_varrer,
             anticheat_derrubar,
             desinstalar,

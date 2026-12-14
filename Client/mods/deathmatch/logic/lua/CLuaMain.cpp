@@ -10,9 +10,7 @@
  *****************************************************************************/
 
 #include "StdInc.h"
-#include "RiverChave.h"
-#include <cryptopp/aes.h>
-#include <cryptopp/modes.h>
+#include "RiverProtecao.h"
 #define DECLARE_PROFILER_SECTION_CLuaMain
 #include "profiler/SharedUtil.Profiler.h"
 
@@ -218,29 +216,23 @@ bool CLuaMain::LoadScriptFromBuffer(const char* cpInBuffer, unsigned int uiInSiz
 {
     SString strNiceFilename = ConformResourcePath(szFileName);
 
-    // River Battle: scripts do cliente criptografados no servidor (formato RIVS1 = "RIVS1" + IV de 16 bytes +
-    // conteudo em AES-256-CTR). No cache do jogador o arquivo fica ilegivel; aqui ele e aberto so na memoria,
-    // e a copia aberta e zerada assim que o script termina de carregar.
+    // River Battle: scripts de cliente protegidos no servidor (formato RIVP v1, AES-256-GCM; ver RiverProtecao.h).
+    // No cache do jogador o arquivo fica ilegivel e qualquer alteracao e recusada; aqui ele e aberto so na
+    // memoria, com a chave que o launcher recebeu do site, e a copia aberta e zerada assim que o script carrega.
     struct SRiverAberto
     {
         std::vector<char> dados;
         ~SRiverAberto() { std::fill(dados.begin(), dados.end(), 0); }
     } riverAberto;
-    if (uiInSize > 21 && memcmp(cpInBuffer, "RIVS1", 5) == 0)
+    if (River::EhProtegido(cpInBuffer, uiInSize))
     {
-        bool bChaveValida = false;
-        for (unsigned char c : RIVER_CHAVE_SCRIPTS)
-            bChaveValida |= (c != 0);
-        if (!bChaveValida)
+        std::string strErro;
+        if (!River::AbrirProtegido(cpInBuffer, uiInSize, strNiceFilename, River::BuscarChaveDoLauncher, riverAberto.dados, strErro))
         {
-            g_pClientGame->GetScriptDebugging()->LogError(m_luaVM, "Loading script failed: %s esta protegido, mas este cliente foi compilado sem a chave", *strNiceFilename);
+            g_pClientGame->GetScriptDebugging()->LogError(m_luaVM, "Loading script failed: %s (%s)", *strNiceFilename, strErro.c_str());
+            g_pClientGame->TellServerSomethingImportant(1003, SString("CLIENT SCRIPT ERROR: %s (%s)", *strNiceFilename, strErro.c_str()));
             return false;
         }
-        riverAberto.dados.resize(uiInSize - 21);
-        CryptoPP::CTR_Mode<CryptoPP::AES>::Decryption decifrar;
-        decifrar.SetKeyWithIV(RIVER_CHAVE_SCRIPTS, sizeof(RIVER_CHAVE_SCRIPTS), reinterpret_cast<const CryptoPP::byte*>(cpInBuffer + 5), 16);
-        decifrar.ProcessData(reinterpret_cast<CryptoPP::byte*>(riverAberto.dados.data()), reinterpret_cast<const CryptoPP::byte*>(cpInBuffer + 21),
-                             riverAberto.dados.size());
         cpInBuffer = riverAberto.dados.data();
         uiInSize = static_cast<unsigned int>(riverAberto.dados.size());
     }
