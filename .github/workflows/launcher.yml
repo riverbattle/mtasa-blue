@@ -14,7 +14,8 @@ jobs:
       RIVER_PUBLICAR: ${{ secrets.RIVER_PUBLICAR }}
       RIVER_ASSINATURA: ${{ secrets.RIVER_ASSINATURA }}
       # Control Flow Guard no executavel (protecao contra desvio de fluxo em ataques de memoria)
-      RUSTFLAGS: -C control-flow-guard
+      # crt-static: o .exe nao depende do Visual C++ Redistributable instalado no PC
+      RUSTFLAGS: -C control-flow-guard -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
