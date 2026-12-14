@@ -53,6 +53,22 @@ jobs:
       - name: Install data files
         run: utils\premake5 install_data
 
+      # Protecao do cache: a chave dos scripts criptografados vem do segredo RIVER_CHAVE_SCRIPTS
+      # (64 caracteres hexadecimais) e so existe dentro do build, nunca no codigo publico.
+      - name: Chave dos scripts protegidos
+        shell: pwsh
+        env:
+          CHAVE: ${{ secrets.RIVER_CHAVE_SCRIPTS }}
+        run: |
+          if ($env:CHAVE -match '^[0-9a-fA-F]{64}$') {
+            $bytes = for ($i = 0; $i -lt 64; $i += 2) { '0x' + $env:CHAVE.Substring($i, 2) }
+            $conteudo = "#pragma once`nstatic const unsigned char RIVER_CHAVE_SCRIPTS[32] = {" + ($bytes -join ', ') + "};`n"
+            Set-Content -Path Client/mods/deathmatch/logic/lua/RiverChave.h -Value $conteudo -Encoding ascii -NoNewline
+            Write-Host 'Chave dos scripts aplicada.'
+          } else {
+            Write-Host '::warning::Segredo RIVER_CHAVE_SCRIPTS ausente: este build nao abre scripts protegidos (RIVS1).'
+          }
+
       - name: Run Build
         run: win-build.bat release ${{ matrix.platform }}
         shell: cmd

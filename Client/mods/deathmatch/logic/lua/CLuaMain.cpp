@@ -10,6 +10,9 @@
  *****************************************************************************/
 
 #include "StdInc.h"
+#include "RiverChave.h"
+#include <cryptopp/aes.h>
+#include <cryptopp/modes.h>
 #define DECLARE_PROFILER_SECTION_CLuaMain
 #include "profiler/SharedUtil.Profiler.h"
 
@@ -214,6 +217,33 @@ void CLuaMain::InstructionCountHook(lua_State* luaVM, lua_Debug* pDebug)
 bool CLuaMain::LoadScriptFromBuffer(const char* cpInBuffer, unsigned int uiInSize, const char* szFileName)
 {
     SString strNiceFilename = ConformResourcePath(szFileName);
+
+    // River Battle: scripts do cliente criptografados no servidor (formato RIVS1 = "RIVS1" + IV de 16 bytes +
+    // conteudo em AES-256-CTR). No cache do jogador o arquivo fica ilegivel; aqui ele e aberto so na memoria,
+    // e a copia aberta e zerada assim que o script termina de carregar.
+    struct SRiverAberto
+    {
+        std::vector<char> dados;
+        ~SRiverAberto() { std::fill(dados.begin(), dados.end(), 0); }
+    } riverAberto;
+    if (uiInSize > 21 && memcmp(cpInBuffer, "RIVS1", 5) == 0)
+    {
+        bool bChaveValida = false;
+        for (unsigned char c : RIVER_CHAVE_SCRIPTS)
+            bChaveValida |= (c != 0);
+        if (!bChaveValida)
+        {
+            g_pClientGame->GetScriptDebugging()->LogError(m_luaVM, "Loading script failed: %s esta protegido, mas este cliente foi compilado sem a chave", *strNiceFilename);
+            return false;
+        }
+        riverAberto.dados.resize(uiInSize - 21);
+        CryptoPP::CTR_Mode<CryptoPP::AES>::Decryption decifrar;
+        decifrar.SetKeyWithIV(RIVER_CHAVE_SCRIPTS, sizeof(RIVER_CHAVE_SCRIPTS), reinterpret_cast<const CryptoPP::byte*>(cpInBuffer + 5), 16);
+        decifrar.ProcessData(reinterpret_cast<CryptoPP::byte*>(riverAberto.dados.data()), reinterpret_cast<const CryptoPP::byte*>(cpInBuffer + 21),
+                             riverAberto.dados.size());
+        cpInBuffer = riverAberto.dados.data();
+        uiInSize = static_cast<unsigned int>(riverAberto.dados.size());
+    }
 
     // Deobfuscate if required
     const char* cpBuffer;
