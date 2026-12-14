@@ -534,16 +534,9 @@ async fn jogar_tela() {
             let curto = f.split_once(':').map(|(_, r)| r.trim().to_string()).unwrap_or(f);
             return Err(format!("Feche isto para jogar: {curto}"));
         }
-        let (requer, senha, endereco) = com(|t| (t.requer_senha, t.senha_srv.clone(), t.site.as_ref().and_then(|s| s.get("endereco")).and_then(|v| v.as_str()).map(|s| s.to_string())));
-        if requer {
-            if senha.is_empty() {
-                return Err("Digite a senha do servidor".into());
-            }
-            if let Ok(false) = conferir_senha(est(), senha.clone()).await {
-                return Err("Senha incorreta".into());
-            }
-        }
-        jogar(est(), endereco.clone(), if requer { Some(senha) } else { None })?;
+        // Sem senha no launcher: se o servidor tiver senha, quem pede e o proprio jogo (padrao do MTA)
+        let endereco = com(|t| t.site.as_ref().and_then(|s| s.get("endereco")).and_then(|v| v.as_str()).map(|s| s.to_string()));
+        jogar(est(), endereco.clone(), None)?;
         logar("jogo_aberto", endereco).await;
         Ok(())
     }
@@ -751,8 +744,10 @@ fn textura(ctx: &egui::Context, nome: &str, bytes: &[u8]) -> egui::TextureHandle
 fn clash(tam: f32) -> FontId {
     FontId::new(tam, FontFamily::Name("clash".into()))
 }
+// Botoes, abas e nome da conta: o site pede Clash Display 600; so existem as versoes 500 e 700, e o
+// navegador da tela antiga usava a 700 nesses casos. Aqui fica igual.
 fn clash_m(tam: f32) -> FontId {
-    FontId::new(tam, FontFamily::Name("clash500".into()))
+    FontId::new(tam, FontFamily::Name("clash".into()))
 }
 fn corpo(tam: f32) -> FontId {
     FontId::new(tam, FontFamily::Proportional)
@@ -1110,12 +1105,6 @@ impl App {
 
         // Frase do servidor, de baixo para cima
         let mut y = barra.top() - 30.0;
-        if t.requer_senha && t.logado && !t.jogando && !t.abrindo {
-            let campo = Rect::from_min_size(pos2(34.0, y - 44.0), vec2(320.0, 44.0));
-            caixa_texto(ui, campo, &mut self.senha_local, "Digite para entrar", true, preto(0.82), true);
-            texto(&p, pos2(34.0, campo.top() - 12.0), Align2::LEFT_CENTER, "SENHA DO SERVIDOR", corpo_b(9.5), MUTED, 1.9);
-            y = campo.top() - 40.0;
-        }
         let desatualizado = acao(t).1 == Acao::AtualizarLauncher;
         let aviso = if desatualizado { Some(("Seu launcher está desatualizado. Atualize para continuar jogando.".to_string(), true)) } else { t.aviso.clone() };
         if let Some((msg, erro)) = aviso {
@@ -1585,12 +1574,9 @@ impl eframe::App for App {
                 self.rec.avatar = Some((url, tex));
             }
         }
-        // a senha digitada vai para o estado compartilhado (o fluxo de jogar le de la)
-        let senha = self.senha_local.clone();
         // Desenha a partir de uma copia; os cliques mudam o estado real pelo com() (sem segurar a trava)
         let t = {
-            let mut g = TELA.get().expect("tela").lock().unwrap();
-            g.senha_srv = senha;
+            let g = TELA.get().expect("tela").lock().unwrap();
             g.clone()
         };
         let area = Rect::from_min_size(Pos2::ZERO, vec2(LARGURA, ALTURA));
@@ -1668,7 +1654,7 @@ pub fn rodar(estado: Estado) {
                 "instalar" => t.instalar = true,
                 "desinstalar" => t.desinstalar = true,
                 "baixando" => { t.baixando = Some(("baixando".into(), 92_000_000, 221_176_471)); t.aviso = Some(("Baixando o River Battle, 211 MB. Não feche o launcher".into(), false)); }
-                "erro" => { t.aviso = Some(("Feche isto para jogar: cheatengine-x86_64.exe".into(), true)); t.requer_senha = true; }
+                "erro" => { t.aviso = Some(("Feche isto para jogar: cheatengine-x86_64.exe".into(), true)); }
                 "offline" => t.sem_site = true,
                 _ => {}
             }
