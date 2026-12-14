@@ -280,14 +280,11 @@ void CServerInfo::Show(eWindowType WindowType)
 
 void CServerInfo::Show(eWindowType WindowType, const char* szHost, unsigned short usPort, const char* szPassword, CServerListItem* pInitialServerListItem)
 {
-    // River Battle: o jogo nao tem menu nem caixa de senha propria. Quem cuida da senha e dos erros e o launcher.
-    // Se qualquer caminho tentar abrir a caixa de senha ou a fila do MTA, nao mostramos nada: gravamos o motivo
-    // num arquivo que o launcher le e fechamos o jogo. Assim o jogador nunca ve a tela nativa do MTA.
-    // (Sem depender do overlay estar pronto: a caixa de senha aparece antes dele carregar.)
-    if (WindowType == eWindowTypes::SERVER_INFO_PASSWORD || WindowType == eWindowTypes::SERVER_INFO_QUEUE)
+    // River Battle: a fila do MTA nao aparece; o aviso de servidor cheio vai pro launcher.
+    // A senha continua sendo pedida aqui, numa caixa enxuta (veja o modo senha mais abaixo).
+    if (WindowType == eWindowTypes::SERVER_INFO_QUEUE)
     {
-        const char* szMotivo = (WindowType == eWindowTypes::SERVER_INFO_PASSWORD) ? "Senha incorreta" : "O servidor esta cheio, tente de novo";
-        CCore::GetSingleton().RiverSair(szMotivo);
+        CCore::GetSingleton().RiverSair("O servidor esta cheio, tente de novo");
         return;
     }
 
@@ -297,43 +294,65 @@ void CServerInfo::Show(eWindowType WindowType, const char* szHost, unsigned shor
 
     m_pEnterPasswordEdit->SetText("");
 
-    // Adjust our window according to what type of window we are displaying
-    float PlayerListHeight;
+    // River Battle: no modo senha a janela fica enxuta (titulo, campo e dois botoes), sem a ficha do
+    // servidor e a lista de jogadores do MTA. Nos outros modos, volta ao tamanho e layout originais.
+    const bool   bSenha = WindowType == eWindowTypes::SERVER_INFO_PASSWORD;
+    CGUIElement* infoServidor[] = {m_pServerNameLabelTitle, m_pServerNameLabel, m_pServerAddressLabelTitle, m_pServerAddressLabel,
+                                   m_pGamemodeLabelTitle,   m_pGamemodeLabel,   m_pMapLabelTitle,           m_pMapLabel,
+                                   m_pPlayersLabelTitle,    m_pPlayersLabel,    m_pPasswordedLabelTitle,    m_pPasswordedLabel,
+                                   m_pLatencyLabelTitle,    m_pLatencyLabel,    m_pServerPlayerList};
+    for (CGUIElement* pInfo : infoServidor)
+        pInfo->SetVisible(!bSenha);
 
-    float DrawPosY = INFO_WINDOW_DEFAULTHEIGHT - INFO_WINDOW_VSPACING - INFO_BUTTON_HEIGHT;
+    CVector2D vecResolution = CCore::GetSingleton().GetGUI()->GetResolution();
 
-    m_pButtonJoinGame->SetPosition(CVector2D(INFO_WINDOW_DEFAULTWIDTH - INFO_BUTTON_WIDTH - INFO_WINDOW_HSPACING, DrawPosY), false);
-    m_pButtonClose->SetPosition(CVector2D(INFO_WINDOW_DEFAULTWIDTH - (INFO_BUTTON_WIDTH * 2) - (1.5f * INFO_WINDOW_HSPACING), DrawPosY), false);
-
-    if (WindowType == eWindowTypes::SERVER_INFO_QUEUE)
+    if (bSenha)
     {
-        PlayerListHeight = m_pCheckboxAutojoin->GetPosition().fY - INFO_WINDOW_VSPACING - m_pServerPlayerList->GetPosition().fY;
-        m_pCheckboxAutojoin->SetVisible(true);
-        m_pEnterPasswordEdit->SetVisible(false);
-        m_pEnterPasswordLabel->SetVisible(false);
-        m_pWindow->SetText(_("SERVER IS FULL"));
-    }
-    else if (WindowType == eWindowTypes::SERVER_INFO_PASSWORD)
-    {
-        PlayerListHeight = m_pEnterPasswordLabel->GetPosition().fY - INFO_WINDOW_VSPACING - m_pServerPlayerList->GetPosition().fY;
+        const float fLargura = 360.0f, fAltura = 170.0f, fMargem = 20.0f;
+        m_pWindow->SetSize(CVector2D(fLargura, fAltura));
+        m_pWindow->SetPosition(CVector2D(vecResolution.fX / 2 - fLargura / 2, vecResolution.fY / 2 - fAltura / 2), false);
+        m_pWindow->SetText("SENHA DO SERVIDOR");
+
+        m_pEnterPasswordLabel->SetText("Digite a senha para entrar no River Battle");
+        m_pEnterPasswordLabel->SetTextColor(255, 255, 255);
+        m_pEnterPasswordLabel->SetPosition(CVector2D(fMargem, 34.0f), false);
+        m_pEnterPasswordLabel->SetSize(CVector2D(fLargura - fMargem * 2, 20.0f), false);
+
+        m_pEnterPasswordEdit->SetPosition(CVector2D(fMargem, 62.0f), false);
+        m_pEnterPasswordEdit->SetSize(CVector2D(fLargura - fMargem * 2, 30.0f), false);
+
+        const float fBotaoY = fAltura - fMargem - INFO_BUTTON_HEIGHT;
+        m_pButtonClose->SetText("Cancelar");
+        m_pButtonClose->SetPosition(CVector2D(fLargura - fMargem - INFO_BUTTON_WIDTH * 2 - 10.0f, fBotaoY), false);
+        m_pButtonJoinGame->SetText("Entrar");
+        m_pButtonJoinGame->SetPosition(CVector2D(fLargura - fMargem - INFO_BUTTON_WIDTH, fBotaoY), false);
+
         m_pCheckboxAutojoin->SetVisible(false);
         m_pEnterPasswordEdit->SetVisible(true);
         m_pEnterPasswordLabel->SetVisible(true);
-        m_pWindow->SetText(_("PLEASE ENTER SERVER PASSWORD"));
         m_bWaitingToActivatePassword = true;
     }
     else
     {
+        m_pWindow->SetSize(CVector2D(INFO_WINDOW_DEFAULTWIDTH, INFO_WINDOW_DEFAULTHEIGHT));
+        m_pWindow->SetPosition(CVector2D(vecResolution.fX / 2 - INFO_WINDOW_DEFAULTWIDTH / 2, vecResolution.fY / 2 - INFO_WINDOW_DEFAULTHEIGHT / 2), false);
+        m_pButtonClose->SetText(_("Close"));
+        m_pButtonJoinGame->SetText(_("Join Game"));
+
+        float PlayerListHeight;
+        float DrawPosY = INFO_WINDOW_DEFAULTHEIGHT - INFO_WINDOW_VSPACING - INFO_BUTTON_HEIGHT;
+        m_pButtonJoinGame->SetPosition(CVector2D(INFO_WINDOW_DEFAULTWIDTH - INFO_BUTTON_WIDTH - INFO_WINDOW_HSPACING, DrawPosY), false);
+        m_pButtonClose->SetPosition(CVector2D(INFO_WINDOW_DEFAULTWIDTH - (INFO_BUTTON_WIDTH * 2) - (1.5f * INFO_WINDOW_HSPACING), DrawPosY), false);
+
         PlayerListHeight = m_pButtonJoinGame->GetPosition().fY - INFO_WINDOW_VSPACING - m_pServerPlayerList->GetPosition().fY;
         m_pCheckboxAutojoin->SetVisible(false);
         m_pEnterPasswordEdit->SetVisible(false);
         m_pEnterPasswordLabel->SetVisible(false);
         m_pWindow->SetText(_("Information"));
+        m_pServerPlayerList->SetSize(CVector2D(INFO_WINDOW_DEFAULTWIDTH - INFO_WINDOW_HSPACING * 4, PlayerListHeight), false);
     }
 
     m_pCurrentWindowType = WindowType;
-
-    m_pServerPlayerList->SetSize(CVector2D(INFO_WINDOW_DEFAULTWIDTH - INFO_WINDOW_HSPACING * 4, PlayerListHeight), false);
 
     m_pWindow->SetZOrderingEnabled(false);
 

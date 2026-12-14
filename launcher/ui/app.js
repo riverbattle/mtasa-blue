@@ -115,7 +115,9 @@ function pintar() {
   selo('st-gta', estado.gta ? 'Instalado' : 'Não achei', !!estado.gta);
   selo('st-protecao', !estado.logado ? 'Desligada' : estado.alerta ? 'Alerta' : 'Ativa', estado.logado && !estado.alerta);
 
-  el('la-senha').hidden = !(estado.requerSenha && estado.logado && !estado.jogando && !estado.abrindo);
+  el('la-senha').hidden = true;
+  // Sem internet o launcher fica bloqueado (menos se o jogo ja estiver aberto)
+  el('offline').hidden = !(estado.semSite && !estado.jogando);
   el('btn-manut').hidden = !estado.admin;
   el('btn-manut').classList.toggle('on', estado.manutencao);
   el('btn-manut').title = estado.manutencao ? 'Tirar da manutenção' : 'Pôr em manutenção';
@@ -138,7 +140,7 @@ function pintar() {
 async function buscarSite() {
   try {
     estado.site = await chamar('config_site');
-    if (estado.site) { estado.requerSenha = !!estado.site.requerSenha; estado.manutencao = !!estado.site.manutencao; }
+    if (estado.site) { estado.manutencao = !!estado.site.manutencao; }  // a senha do servidor agora e pedida pelo proprio jogo
     estado.semSite = false;
   } catch (e) {
     estado.semSite = true;
@@ -162,7 +164,6 @@ async function pulso() {
       estado.jogando = !!r.jogando;
       if (estado.jogando) estado.abrindo = false;
       estado.alerta = !!r.alerta;
-      if ('requerSenha' in r) estado.requerSenha = !!r.requerSenha;
       if ('admin' in r) estado.admin = !!r.admin;
       if ('manutencao' in r) estado.manutencao = !!r.manutencao;
       if (estado.site && typeof r.online === 'number') estado.site.online = r.online;
@@ -238,13 +239,12 @@ async function jogar() {
   try {
     await pulso();
     if (estado.alerta) return;
-    if (estado.requerSenha) {
-      if (!estado.senhaSrv) { aviso('Digite a senha do servidor', true); estado.abrindo = false; pintar(); return; }
+    if (false) {
       // true = certo ou nao deu pra conferir (deixa o jogo validar); false = o site disse que esta errada
       const ok = await chamar('conferir_senha', { senha: estado.senhaSrv }).catch(() => true);
       if (ok === false) { aviso('Senha incorreta', true); estado.abrindo = false; pintar(); return; }
     }
-    await chamar('jogar', { endereco: estado.site && estado.site.endereco, senha: estado.requerSenha ? estado.senhaSrv : null });
+    await chamar('jogar', { endereco: estado.site && estado.site.endereco, senha: null });
     logar('jogo_aberto', estado.site && estado.site.endereco);
   } catch (e) {
     aviso(String(e), true);
@@ -396,7 +396,13 @@ el('inst-ok').onclick = async () => {
   if (await chamar('launcher_atualizar').catch(() => false)) return;
   await buscarSite();
   tirarCarregamento();
+  // So segue com internet: fica tentando a cada 5s, e o botao tenta na hora
+  while (estado.semSite) {
+    await new Promise(r => { const t = setTimeout(r, 5000); el('offline-tentar').onclick = () => { clearTimeout(t); r(); }; });
+    await buscarSite();
+  }
   await pulso();
+  logar('launcher_aberto');
   setInterval(pulso, 30000);
   setInterval(buscarSite, 120000);
   // Vigia local rapido: enquanto esta jogando, confere o jogo a cada 2s pelo mutex.
@@ -436,3 +442,5 @@ el('inst-ok').onclick = async () => {
     }
   }, 2000);
 })();
+
+el('offline-tentar').onclick = () => buscarSite();

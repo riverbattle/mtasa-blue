@@ -72,6 +72,17 @@ struct Estado {
     manifesto: Mutex<Option<String>>,
     baixando: AtomicBool,
     presenca: Mutex<std::sync::mpsc::Sender<(String, String)>>,
+    // Logs direto pro Discord: (url da webhook, cabecalho, jogador, id da conta, discord), vindos do pulso
+    log_destino: Mutex<Option<LogDestino>>,
+}
+
+#[derive(Clone, Default)]
+struct LogDestino {
+    url: String,
+    cabecalho: String,
+    nome: String,
+    conta: i64,
+    discord: String,
 }
 
 impl Estado {
@@ -576,8 +587,22 @@ async fn pulso(estado: tauri::State<'_, Estado>) -> Result<Value, String> {
     if status != 200 {
         return Err(erro_de(&valor, "O site não respondeu"));
     }
+    // Guarda pra onde mandar os logs (so chega pra launcher logado)
+    let url = valor.pointer("/log/url").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    *estado.log_destino.lock().unwrap() = if url.starts_with("https://") {
+        Some(LogDestino {
+            url,
+            cabecalho: valor.pointer("/log/header").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            nome: valor.pointer("/conta/nome").and_then(|v| v.as_str()).unwrap_or("Jogador").to_string(),
+            conta: valor.pointer("/conta/id").and_then(|v| v.as_i64()).unwrap_or(0),
+            discord: valor.pointer("/conta/discord").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        })
+    } else {
+        None
+    };
     if let Some(obj) = valor.as_object_mut() {
         obj.insert("jogando".into(), json!(jogando));
+        obj.remove("log");
     }
     Ok(valor)
 }
@@ -617,16 +642,89 @@ fn identidade_pc() -> String {
 
 // Manda um evento pro site, que escreve o log em Components V2 no Discord: abriu o jogo, anticheat
 // ativo, anticheat pegou, jogo fechou, launcher fechado. Sem token (deslogado) nao manda nada.
+// Titulo e rotulo de cada evento do launcher (igual ao site).
+fn evento_info(tipo: &str) -> Option<(&'static str, Option<&'static str>)> {
+    Some(match tipo {
+        "launcher_aberto" => ("🟢 Abriu o launcher", None),
+        "jogo_aberto" => ("🎮 Abriu o jogo", Some("Servidor")),
+        "anticheat_ativo" => ("🛡️ Anticheat ativo", None),
+        "anticheat_pegou" => ("🚨 Anticheat pegou programa proibido", Some("Programas")),
+        "jogo_fechado" => ("Jogo fechado", Some("Motivo")),
+        "launcher_fechado" => ("Fechou o launcher", Some("Situação")),
+        _ => return None,
+    })
+}
+
+// Data e hora de Brasilia (UTC-3), no formato dos logs do site.
+fn hora_br() -> String {
+    let s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0) - 3 * 3600;
+    let (dias, resto) = (s.div_euclid(86400), s.rem_euclid(86400));
+    // dias desde 1970 -> data (algoritmo civil de Howard Hinnant)
+    let z = dias + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let dia = doy - (153 * mp + 2) / 5 + 1;
+    let mes = if mp < 10 { mp + 3 } else { mp - 9 };
+    let ano = yoe + era * 400 + if mes <= 2 { 1 } else { 0 };
+    format!("{dia:02}/{mes:02}/{ano} {:02}:{:02}:{:02}", resto / 3600, (resto % 3600) / 60, resto % 60)
+}
+
+// Manda um evento: direto pro Discord (Components V2, mesmo visual dos logs do site) e pro site,
+// que grava no painel (aba Logs). Se o envio direto funcionar, o site nao manda de novo pro Discord.
 #[tauri::command]
 async fn log_evento(estado: tauri::State<'_, Estado>, tipo: String, detalhe: Option<String>) -> Result<(), String> {
     let Some(token) = estado.ler().token else { return Ok(()) };
+    let Some((titulo, rotulo)) = evento_info(&tipo) else { return Ok(()) };
+    let detalhe = detalhe.unwrap_or_default();
+    let pc = identidade_pc();
+    let cliente = estado.cliente_instalado();
+    let destino = estado.log_destino.lock().unwrap().clone();
+
+    let mut enviado = false;
+    if let Some(d) = destino {
+        let limpar = |t: &str| t.replace('`', "'").chars().take(700).collect::<String>();
+        let mut linhas = vec![format!("**Jogador:** **{}**{}", limpar(&d.nome), if d.conta > 0 { format!(" (`#{}`)", d.conta) } else { String::new() })];
+        if !d.discord.is_empty() {
+            linhas.push(format!("**Discord:** <@{0}> (`{0}`)", d.discord));
+        }
+        if let Some(r) = rotulo {
+            linhas.push(format!("**{r}:** {}", if detalhe.is_empty() { "-".to_string() } else { limpar(&detalhe) }));
+        }
+        linhas.push(format!("**PC:** {}", limpar(&pc)));
+        linhas.push(format!("**Launcher:** {VERSAO}"));
+        if let Some(c) = cliente.as_ref() {
+            linhas.push(format!("**Jogo:** {c}"));
+        }
+        let cabecalho = if d.cabecalho.is_empty() { "# Logs - River Battle".to_string() } else { d.cabecalho.clone() };
+        let corpo = json!({
+            "flags": 32768,
+            "components": [{
+                "type": 17,
+                "components": [
+                    { "type": 10, "content": cabecalho },
+                    { "type": 14, "divider": true, "spacing": 1 },
+                    { "type": 10, "content": format!("### {}\n{}", titulo.to_uppercase(), linhas.join("\n")) },
+                    { "type": 10, "content": format!("-# River Battle • Launcher • {}", hora_br()) }
+                ]
+            }]
+        });
+        let url = format!("{}{}with_components=true", d.url, if d.url.contains('?') { "&" } else { "?" });
+        if let Ok(r) = estado.http.post(url).json(&corpo).send().await {
+            enviado = r.status().is_success();
+        }
+    }
+
     let corpo = json!({
         "token": token,
         "tipo": tipo,
-        "detalhe": detalhe.unwrap_or_default(),
-        "pc": identidade_pc(),
+        "detalhe": detalhe,
+        "pc": pc,
         "versao": VERSAO,
-        "cliente": estado.cliente_instalado(),
+        "cliente": cliente,
+        "enviadoDiscord": enviado,
     });
     let _ = pedir(&estado, true, "/api/launcher/evento", corpo).await;
     Ok(())
@@ -932,6 +1030,7 @@ fn main() {
                 manifesto: Mutex::new(None),
                 baixando: AtomicBool::new(false),
                 presenca: Mutex::new(iniciar_presenca()),
+                log_destino: Mutex::new(None),
             });
             Ok(())
         })

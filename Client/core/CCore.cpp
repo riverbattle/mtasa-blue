@@ -1786,11 +1786,13 @@ const char* CCore::GetCommandLineOption(const char* szOption)
 }
 
 // River Battle: o launcher grava a senha do servidor na segunda linha do river.token.
+// Atencao: o river.token fica na pasta de instalacao do River (GetMTASABaseDir). GetLaunchPath()
+// aqui dentro aponta pra pasta do gta_sa.exe, que e outra.
 // So o jogo le esse arquivo, entao a senha nunca passa pela linha de comando nem pelo codigo publico.
 SString CCore::RiverSenhaServidor()
 {
     SString strToken;
-    if (!FileLoad(PathJoin(GetLaunchPath(), "river.token"), strToken))
+    if (!FileLoad(PathJoin(GetMTASABaseDir(), "river.token"), strToken))
         return "";
     std::vector<SString> linhas;
     strToken.Split("\n", linhas);
@@ -1809,7 +1811,7 @@ DWORD CCore::RiverPidLauncher()
         return dwPid;
     bLido = true;
     SString strToken;
-    if (!FileLoad(PathJoin(GetLaunchPath(), "river.token"), strToken))
+    if (!FileLoad(PathJoin(GetMTASABaseDir(), "river.token"), strToken))
         return 0;
     std::vector<SString> linhas;
     strToken.Split("\n", linhas);
@@ -1820,8 +1822,8 @@ DWORD CCore::RiverPidLauncher()
 
 void CCore::RiverSair(const SString& strMotivo)
 {
-    FileSave(PathJoin(GetLaunchPath(), "river-erro.txt"), strMotivo);
-    FileAppend(PathJoin(GetLaunchPath(), "MTA", "logs", "river.log"), SString("[%s] saiu: %s\n", *GetLocalTimeString(true), *strMotivo));
+    FileSave(PathJoin(GetMTASABaseDir(), "river-erro.txt"), strMotivo);
+    FileAppend(CalcMTASAPath(PathJoin("MTA", "logs", "river.log")), SString("[%s] saiu: %s\n", *GetLocalTimeString(true), *strMotivo));
     Quit();
 }
 
