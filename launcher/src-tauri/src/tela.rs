@@ -54,6 +54,7 @@ enum Aba {
 #[derive(Clone)]
 enum Pergunta {
     Manutencao,
+    Senha,
 }
 
 #[derive(Default, Clone)]
@@ -534,9 +535,39 @@ async fn jogar_tela() {
             let curto = f.split_once(':').map(|(_, r)| r.trim().to_string()).unwrap_or(f);
             return Err(format!("Feche isto para jogar: {curto}"));
         }
-        // Sem senha no launcher: se o servidor tiver senha, quem pede e o proprio jogo (padrao do MTA)
-        let endereco = com(|t| t.site.as_ref().and_then(|s| s.get("endereco")).and_then(|v| v.as_str()).map(|s| s.to_string()));
-        jogar(est(), endereco.clone(), None)?;
+        // Senha do servidor: so quando o site diz que o servidor esta com senha, e so na hora de abrir o jogo
+        // (uma janelinha do launcher pede; fora disso nao aparece campo nenhum)
+        let (requer, endereco, nome) = com(|t| (t.requer_senha, t.site.as_ref().and_then(|s| s.get("endereco")).and_then(|v| v.as_str()).map(|s| s.to_string()), t.conta.as_ref().map(|c| c.nome.clone())));
+        let senha = if requer {
+            let s = com(|t| t.senha_srv.clone());
+            if s.is_empty() {
+                com(|t| {
+                    t.pergunta = Some(Pergunta::Senha);
+                    t.abrindo = false;
+                });
+                return Ok(());
+            }
+            if let Ok(false) = conferir_senha(est(), s.clone()).await {
+                com(|t| {
+                    t.senha_srv.clear();
+                    t.pergunta = Some(Pergunta::Senha);
+                    t.abrindo = false;
+                    t.aviso = Some(("Senha incorreta".into(), true));
+                });
+                return Ok(());
+            }
+            Some(s)
+        } else {
+            None
+        };
+        // No jogo, o nome que aparece (e que busca a foto do Discord) e o da conta do River
+        if let Some(n) = nome.filter(|n| !n.is_empty()) {
+            let mut v = std::collections::HashMap::new();
+            v.insert("nick".to_string(), n);
+            let _ = config_jogo_gravar(est(), v);
+        }
+        jogar(est(), endereco.clone(), senha)?;
+        com(|t| t.senha_srv.clear());
         logar("jogo_aberto", endereco).await;
         Ok(())
     }
@@ -1494,6 +1525,30 @@ impl App {
         escolhido
     }
 
+    // Janelinha da senha do servidor (so quando o servidor esta com senha, na hora de jogar)
+    fn modal_senha(&mut self, ui: &mut egui::Ui, area: Rect) -> Option<bool> {
+        let p = ui.painter().clone();
+        p.rect_filled(area, CornerRadius::ZERO, Color32::from_black_alpha(153));
+        let _ = ui.interact(area, egui::Id::new("fundo-senha"), Sense::click());
+        let caixa = Rect::from_center_size(area.center(), vec2(420.0, 220.0));
+        p.rect_filled(caixa.expand(1.0), CornerRadius::same(15), Color32::from_white_alpha(26));
+        p.rect_filled(caixa, CornerRadius::same(14), Color32::from_rgb(21, 18, 26));
+        texto(&p, caixa.min + vec2(26.0, 26.0), Align2::LEFT_TOP, "SENHA DO SERVIDOR", corpo_b(9.5), MUTED, 1.9);
+        texto(&p, caixa.min + vec2(26.0, 44.0), Align2::LEFT_TOP, "O servidor está fechado com senha", corpo(15.0), FG, 0.0);
+        let campo = Rect::from_min_size(caixa.min + vec2(26.0, 80.0), vec2(368.0, 44.0));
+        caixa_texto(ui, campo, &mut self.senha_local, "Digite a senha", true, preto(0.82), true);
+        let enter = ui.ctx().input(|i| i.key_pressed(egui::Key::Enter)) && !self.senha_local.is_empty();
+        let mut r = None;
+        if botao(ui, Rect::from_min_size(pos2(caixa.right() - 26.0 - 130.0, caixa.bottom() - 26.0 - 46.0), vec2(130.0, 46.0)), "senha-ok", "Entrar", Estilo::Rosa, 14.0, !self.senha_local.is_empty()) || enter {
+            r = Some(true);
+        }
+        if botao(ui, Rect::from_min_size(pos2(caixa.right() - 26.0 - 130.0 - 10.0 - 130.0, caixa.bottom() - 26.0 - 46.0), vec2(130.0, 46.0)), "senha-nao", "Cancelar", Estilo::Contorno, 14.0, true) {
+            self.senha_local.clear();
+            r = Some(false);
+        }
+        r
+    }
+
     fn carregando(&self, ui: &mut egui::Ui, area: Rect, desde: Option<Instant>, inicio: f64) {
         let tempo = ui.ctx().input(|i| i.time);
         // some suavemente depois de pronto (no minimo 1,2 s de tela)
@@ -1600,6 +1655,20 @@ impl eframe::App for App {
             if copia.sem_site && !copia.jogando && copia.carregado.is_some() {
                 if self.modal(ui, area, "O River Launcher precisa de internet para abrir. Confira sua conexão.", Some("Sem conexão com a internet"), &[("offline-tentar", "Tentar de novo", Estilo::Rosa)]).is_some() {
                     tarefa(buscar_site());
+                }
+            }
+            if let Some(Pergunta::Senha) = copia.pergunta.clone() {
+                match self.modal_senha(ui, area) {
+                    Some(true) => {
+                        let s = std::mem::take(&mut self.senha_local);
+                        com(|t| {
+                            t.pergunta = None;
+                            t.senha_srv = s;
+                        });
+                        tarefa(jogar_tela());
+                    }
+                    Some(false) => com(|t| t.pergunta = None),
+                    None => {}
                 }
             }
             if let Some(Pergunta::Manutencao) = copia.pergunta.clone() {

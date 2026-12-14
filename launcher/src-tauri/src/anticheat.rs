@@ -172,7 +172,10 @@ pub fn varrer(extras: &[String], pasta_cliente: &Path, memoria: &mut Memoria) ->
             }
             let windir = minusculo(&std::env::var("WINDIR").unwrap_or_else(|_| "c:\\windows".into()));
             let cliente = minusculo(&pasta_cliente.to_string_lossy()).replace('/', "\\");
-            for modulo in jogo::modulos(pid) {
+            let modulos = jogo::modulos(pid);
+            // pasta do gta_sa.exe (DLLs dali sao do proprio jogo)
+            let gta_dir = modulos.iter().map(|x| minusculo(x).replace('/', "\\")).find(|x| x.ends_with("\\gta_sa.exe")).and_then(|x| x.rsplit_once('\\').map(|(p, _)| p.to_string())).unwrap_or_default();
+            for modulo in modulos {
                 let m = minusculo(&modulo).replace('/', "\\");
                 let nome = m.rsplit('\\').next().unwrap_or(&m).to_string();
                 if DLL_SUSPEITA.iter().any(|b| nome.contains(b)) {
@@ -180,7 +183,15 @@ pub fn varrer(extras: &[String], pasta_cliente: &Path, memoria: &mut Memoria) ->
                 } else if !(m.starts_with(&windir) || m.starts_with(&cliente) || m.ends_with("\\gta_sa.exe") || DLL_LEGITIMA.iter().any(|b| m.contains(b))) {
                     // Fora das pastas conhecidas: so vira suspeita se a DLL NAO tiver assinatura digital valida
                     // (overlays e drivers de verdade sao assinados pelo fabricante)
-                    if !assinatura::valida(&modulo) {
+                    // Falso positivo visto em teste: DLLs do proprio GTA (eax.dll, vorbis...) e de programas
+                    // instalados nao sao assinadas. So conta DLL sem assinatura vinda de pasta onde trapaca
+                    // costuma ficar (Temp, Downloads, Area de Trabalho, Documentos, AppData) e fora do jogo.
+                    let pasta_jogo = m.rsplit_once('\\').map(|(p, _)| p.to_string()).unwrap_or_default();
+                    let do_jogo = !gta_dir.is_empty() && pasta_jogo.starts_with(&gta_dir);
+                    let lugar_suspeito = ["\\appdata\\local\\temp\\", "\\downloads\\", "\\desktop\\", "\\área de trabalho\\", "\\documents\\", "\\documentos\\", "\\appdata\\roaming\\", "\\appdata\\local\\"]
+                        .iter()
+                        .any(|l| m.contains(l));
+                    if !do_jogo && lugar_suspeito && !m.contains("\\mta san andreas") && !assinatura::valida(&modulo) {
                         achados.push(achado(false, "dll", "MEDIUM", 55, "dll", format!("DLL sem assinatura dentro do jogo: {modulo}")));
                     }
                 }
@@ -499,10 +510,8 @@ mod memoria {
                 endereco = proximo;
             }
             CloseHandle(h);
-            if novas.0 > 0 && !estado.avisou_nova {
-                estado.avisou_nova = true;
-                achados.push(achado(false, "memoria", "LOW", 30, "memoria", format!("Memória executável nova no jogo depois de aberto: {} regiões, {} KB", novas.0, novas.1 / 1024)));
-            }
+            // Memoria executavel nova sozinha nao vira aviso: o proprio jogo e overlays criam (falso positivo)
+            let _ = (novas, &mut estado.avisou_nova);
         }
         achados
     }
@@ -656,10 +665,10 @@ mod overlay {
             }
             let clique_atravessa = j.estilo & WS_EX_TRANSPARENT != 0;
             let desenho = fracao_desenhada(j.hwnd, &j.rect);
+            // So vira suspeita com desenho visivel na janela (caixas e linhas): sem isso era falso positivo
             let (sev, conf, visual) = match desenho {
                 Some(f) if f > 0.0005 && f < 0.35 => ("HIGH", if clique_atravessa { 85 } else { 75 }, format!("tem desenho em {:.1}% da janela", f * 100.0)),
-                Some(_) => ("MEDIUM", 45, "sem desenho visível agora".to_string()),
-                None => ("MEDIUM", if clique_atravessa { 55 } else { 40 }, "imagem da janela indisponível".to_string()),
+                _ => continue,
             };
             achados.push(achado(
                 false,
