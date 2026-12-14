@@ -197,6 +197,9 @@ public:
 
     // River Battle: o jogo informa o download dos arquivos do servidor. Devolve true quando a tela propria cuida de mostrar
     virtual bool RiverCarregando(bool bAtivo, float fProgresso, const char* szTexto) = 0;
+
+    // River Battle: o primeiro resource do servidor comecou (a loadscreen). A abertura com o logo sai nessa hora
+    virtual void RiverRecursoIniciou() = 0;
 };
 
 class CClientTime

@@ -2031,6 +2031,11 @@ void CCore::RiverJogadores(int iJogadores)
     CRiverEsc::Instancia().Jogadores(iJogadores);
 }
 
+void CCore::RiverRecursoIniciou()
+{
+    CRiverEsc::Instancia().MarcarRecurso();
+}
+
 bool CCore::RiverCarregando(bool bAtivo, float fProgresso, const char* szTexto)
 {
     return CRiverEsc::Instancia().Carregando(bAtivo, fProgresso, szTexto);

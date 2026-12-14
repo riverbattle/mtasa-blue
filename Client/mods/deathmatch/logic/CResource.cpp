@@ -403,6 +403,9 @@ void CResource::Load()
         Arguments.PushResource(this);
         m_pResourceEntity->CallEvent("onClientResourceStart", Arguments, true);
 
+        // River Battle: avisa o core que um resource do servidor comecou (o primeiro e a loadscreen; a abertura sai)
+        g_pCore->RiverRecursoIniciou();
+
         NetBitStreamInterface* pBitStream = g_pNet->AllocateNetBitStream();
         if (pBitStream)
         {

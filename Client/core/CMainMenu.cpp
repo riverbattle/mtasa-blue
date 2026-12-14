@@ -67,6 +67,8 @@ static const CVector2D BODGE_FACTOR_6(0, 100);
 
 // River Battle: os elementos do menu antigo estao escondidos porque a tela propria esta no lugar
 static bool g_bRiverMenuOculto = false;
+// River Battle: a abertura (fundo preto com o logo) ja nasce visivel, para nao piscar nada antes dela
+static bool g_bRiverLogoVisivel = true;
 
 CMainMenu::CMainMenu(CGUI* pManager)
 {
@@ -169,7 +171,7 @@ CMainMenu::CMainMenu(CGUI* pManager)
         m_pRiverFundo->SetSize(ScreenSize, false);
         m_pRiverFundo->SetZOrderingEnabled(false);
         m_pRiverFundo->SetAlwaysOnTop(true);
-        m_pRiverFundo->SetVisible(false);
+        m_pRiverFundo->SetVisible(true);
 
         m_pRiverAbertura = reinterpret_cast<CGUIStaticImage*>(pManager->CreateStaticImage());
         m_pRiverAbertura->LoadFromFile(RIVER_ABERTURA);
@@ -178,7 +180,7 @@ CMainMenu::CMainMenu(CGUI* pManager)
         m_pRiverAbertura->SetSize(CVector2D(fLargura, fAltura), false);
         m_pRiverAbertura->SetZOrderingEnabled(false);
         m_pRiverAbertura->SetAlwaysOnTop(true);
-        m_pRiverAbertura->SetVisible(false);
+        m_pRiverAbertura->SetVisible(true);
     }
 
     m_pCanvas = reinterpret_cast<CGUIScrollPane*>(pManager->CreateScrollPane());
@@ -542,6 +544,12 @@ void CMainMenu::Update()
             ulRiverEntrou = GetTickCount32();
         bRiverConectado = bNoJogo;
 
+        // Depois de conectar, a abertura continua na tela enquanto o servidor carrega no fundo, e sai quando o
+        // primeiro resource comeca (a loadscreen). Se nada comecar em 3 minutos, ela sai mesmo assim.
+        if (!g_pCore->IsConnected())
+            riverEsc.ZerarRecurso();
+        const bool bEsperandoRecurso = bNoJogo && !bMenuAberto && !bJanelas && !riverEsc.RecursoIniciou() && GetTickCount32() - ulRiverEntrou < 180000;
+
         // Abertura leve: enquanto o jogo abre e conecta, aparecem so a arte e o logo nativos, sem ligar o navegador.
         // O navegador so liga depois de entrar no servidor (durante o carregamento) ou quando o menu de fora e preciso.
         if (bNoJogo || (bMenuAberto && !bRiverAbertura))
@@ -550,9 +558,10 @@ void CMainMenu::Update()
         const char* szModo = "";
         if (bNoJogo)
         {
+            // Com a loadscreen do servidor no ar, ela cuida do carregamento; a tela propria so volta no ESC
             if (bMenuAberto)
                 szModo = bJanelas ? "" : "pausa";
-            else if (riverEsc.CarregandoAtivo() || GetTickCount32() - ulRiverEntrou < 2500)
+            else if (!bEsperandoRecurso && !riverEsc.RecursoIniciou() && riverEsc.CarregandoAtivo())
                 szModo = "carregando";
         }
         else if (bMenuAberto && !bJanelas)
@@ -561,7 +570,8 @@ void CMainMenu::Update()
         const bool bRiver = riverEsc.Definir(szModo);
 
         // Tela de abertura do River (fundo preto com o logo), enquanto a pagina nao carregou
-        const bool bAberturaRiver = !bNoJogo && bMenuAberto && bRiverAbertura && !bJanelas && !bRiver;
+        // (sem exigir o menu aberto enquanto conecta: no instante em que o menu some e o jogo entra, ela continua, sem piscar)
+        const bool bAberturaRiver = (!bNoJogo && bRiverAbertura && !bJanelas && !bRiver) || bEsperandoRecurso;
 
         // Esconde o menu antigo (fundo, logo e tudo) quando a pagina do River ou a tela de abertura estao no lugar dele
         // bRiver sozinho (sem exigir bMenuAberto) esconde o menu antigo tambem no carregamento, onde ele piscava
@@ -587,10 +597,9 @@ void CMainMenu::Update()
             }
         }
         {
-            static bool bRiverLogoVisivel = false;
-            if (bAberturaRiver != bRiverLogoVisivel)
+            if (bAberturaRiver != g_bRiverLogoVisivel)
             {
-                bRiverLogoVisivel = bAberturaRiver;
+                g_bRiverLogoVisivel = bAberturaRiver;
                 m_pRiverFundo->SetVisible(bAberturaRiver);
                 m_pRiverAbertura->SetVisible(bAberturaRiver);
                 if (bAberturaRiver)

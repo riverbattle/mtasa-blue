@@ -47,6 +47,10 @@ public:
     void Jogadores(int iJogadores) { m_iJogadores = iJogadores; }
     bool Carregando(bool bAtivo, float fProgresso, const char* szTexto);
     bool CarregandoAtivo() const { return m_bCarregando; }
+    // Primeiro resource do servidor ja comecou (a loadscreen): a abertura com o logo pode sair
+    void MarcarRecurso() { m_bRecurso = true; }
+    void ZerarRecurso() { m_bRecurso = false; }
+    bool RecursoIniciou() const { return m_bRecurso; }
     bool Capturar(UINT uMsg, WPARAM wParam, LPARAM lParam);
     void Destruir();
 
@@ -117,5 +121,6 @@ private:
     const void*                       m_pAvisoDono = nullptr;
     std::function<void(unsigned int)> m_avisoClique;
     bool                              m_bAvisoCampo = false;
+    bool                              m_bRecurso = false;
     std::string                       m_strAvisoCampo;
 };

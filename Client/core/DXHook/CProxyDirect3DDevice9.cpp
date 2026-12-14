@@ -1061,6 +1061,14 @@ HRESULT CProxyDirect3DDevice9::Present(CONST RECT* pSourceRect, CONST RECT* pDes
         return (hrCoopLevel != D3D_OK) ? hrCoopLevel : D3DERR_INVALIDCALL;
     }
 
+    // River Battle: enquanto o GTA ainda carrega (antes do menu existir), a janela fica preta, igual ao fundo
+    // da abertura do River. Assim nao pisca a tela de carregamento do GTA antes do logo aparecer.
+    if (CGame* pGameRiver = CCore::GetSingleton().GetGame())
+    {
+        if (pGameRiver->GetSystemState() < SystemState::GS_FRONTEND)
+            m_pDevice->Clear(0, nullptr, D3DCLEAR_TARGET, D3DCOLOR_XRGB(0, 0, 0), 1.0f, 0);
+    }
+
     CDirect3DEvents9::OnPresent(m_pDevice, static_cast<IDirect3DDevice9*>(this));
 
     // A fog flicker fix for some ATI cards
