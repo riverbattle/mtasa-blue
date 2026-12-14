@@ -567,6 +567,9 @@ async fn hwid_do_pc(estado: &Estado) -> Vec<hwid::Componente> {
 async fn entrar(estado: tauri::State<'_, Estado>) -> Result<Value, String> {
     let pc = hwid_do_pc(&estado).await;
     let (status, valor) = pedir(&estado, true, "/api/launcher/iniciar", json!({ "versao": VERSAO, "hwid": pc })).await?;
+    if let Some(b) = valor.get("banido").filter(|b| b.is_object()) {
+        return Ok(json!({ "banido": b }));
+    }
     if status != 200 {
         return Err(erro_de(&valor, "Não consegui começar o login"));
     }
@@ -583,6 +586,9 @@ async fn conferir_entrada(estado: tauri::State<'_, Estado>, segredo: String) -> 
     let (status, valor) = pedir(&estado, true, "/api/launcher/token", json!({ "segredo": segredo })).await?;
     if status == 202 {
         return Ok(json!({ "pendente": true }));
+    }
+    if let Some(b) = valor.get("banido").filter(|b| b.is_object()) {
+        return Ok(json!({ "banido": b }));
     }
     if status != 200 {
         return Err(erro_de(&valor, "O login expirou, tente de novo"));
@@ -612,7 +618,12 @@ async fn pulso(estado: tauri::State<'_, Estado>) -> Result<Value, String> {
     if status == 401 {
         estado.gravar(|d| d.token = None);
         estado.chaves.lock().unwrap().limpar();
-        return Ok(json!({ "deslogado": true, "jogando": jogando, "motivo": valor.get("erro").cloned().unwrap_or(Value::Null) }));
+        let banido = valor.get("banido").filter(|b| b.is_object()).cloned();
+        // Banido no meio da sessao (painel ou anticheat): o jogo fecha na hora
+        if banido.is_some() {
+            matar_jogo();
+        }
+        return Ok(json!({ "deslogado": true, "jogando": jogando && banido.is_none(), "motivo": valor.get("erro").cloned().unwrap_or(Value::Null), "banido": banido }));
     }
     if status != 200 {
         return Err(erro_de(&valor, "O site não respondeu"));
@@ -678,8 +689,8 @@ struct Deteccao {
 }
 
 #[tauri::command]
-async fn log_evento(estado: tauri::State<'_, Estado>, tipo: String, detalhe: Option<String>, print: Option<bool>, deteccao: Option<Deteccao>) -> Result<(), String> {
-    let Some(token) = estado.ler().token else { return Ok(()) };
+async fn log_evento(estado: tauri::State<'_, Estado>, tipo: String, detalhe: Option<String>, print: Option<bool>, deteccao: Option<Deteccao>) -> Result<Value, String> {
+    let Some(token) = estado.ler().token else { return Ok(Value::Null) };
     let foto = if print == Some(true) { tauri::async_runtime::spawn_blocking(anticheat::print_evidencia).await.ok().flatten() } else { None };
     let corpo = json!({
         "token": token,
@@ -692,8 +703,26 @@ async fn log_evento(estado: tauri::State<'_, Estado>, tipo: String, detalhe: Opt
         "print": foto,
     });
     // O print pode ter algumas centenas de KB: usa o cliente sem limite curto de tempo
-    let _ = estado.http_download.post(format!("{SITE}/api/launcher/evento")).timeout(Duration::from_secs(40)).json(&corpo).send().await;
-    Ok(())
+    let Ok(resp) = estado.http_download.post(format!("{SITE}/api/launcher/evento")).timeout(Duration::from_secs(40)).json(&corpo).send().await else {
+        return Ok(Value::Null);
+    };
+    let valor: Value = resp.json().await.unwrap_or(Value::Null);
+    // O site baniu na hora (banimento automatico): fecha o jogo e devolve o banimento para a tela de banido
+    let banido = valor.get("banido").filter(|b| b.is_object()).cloned();
+    if banido.is_some() {
+        matar_jogo();
+        estado.gravar(|d| d.token = None);
+        estado.chaves.lock().unwrap().limpar();
+    }
+    Ok(json!({ "banido": banido }))
+}
+
+// Este PC esta banido? Conferido assim que o launcher abre, antes de qualquer login.
+#[tauri::command]
+async fn situacao_pc(estado: tauri::State<'_, Estado>) -> Result<Value, String> {
+    let pc = hwid_do_pc(&estado).await;
+    let (_, valor) = pedir(&estado, true, "/api/launcher/situacao", json!({ "hwid": pc })).await?;
+    Ok(json!({ "banido": valor.get("banido").filter(|b| b.is_object()).cloned() }))
 }
 
 // O proprio launcher foi alterado? Compara o hash do .exe instalado com o publicado (launcher.json) para a
@@ -1099,6 +1128,16 @@ fn abrir_pasta(estado: tauri::State<'_, Estado>) -> Result<(), String> {
     open::that(pasta).map_err(|_| "Não consegui abrir a pasta".to_string())
 }
 
+// Link de recurso do banimento: so Discord ou o proprio site (nada de endereco arbitrario vindo da rede)
+#[tauri::command]
+fn abrir_link(url: String) -> Result<(), String> {
+    let ok = ["https://discord.gg/", "https://discord.com/invite/", "https://jogueriver.pro/"].iter().any(|o| url.starts_with(o)) && !url.contains([' ', '\\', '"']);
+    if !ok {
+        return Err("Endereço não permitido".into());
+    }
+    open::that(url).map_err(|_| "Não consegui abrir o navegador".to_string())
+}
+
 #[tauri::command]
 fn abrir(caminho: String) -> Result<(), String> {
     if !caminho.starts_with('/') || caminho.starts_with("//") || caminho.contains(['\\', '@', ' ']) {
@@ -1174,6 +1213,8 @@ fn main() {
             jogo_esta_aberto,
             log_evento,
             launcher_conferir,
+            situacao_pc,
+            abrir_link,
             anticheat_varrer,
             anticheat_derrubar,
             desinstalar,

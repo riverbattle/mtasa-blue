@@ -153,7 +153,9 @@ async function pulso() {
   try {
     const erroJogo = await chamar('erro_do_jogo').catch(() => null);
     if (erroJogo) { estado.abrindo = false; aviso(traduzirErro(erroJogo), true); }
+    if (estado.banido) return;
     const r = await chamar('pulso');
+    if (mostrarBanido(r.banido)) return;
     if (r.deslogado) {
       estado.jogando = !!r.jogando;
       if (estado.logado) aviso(r.motivo && /banid/i.test(r.motivo) ? r.motivo : 'Sua sessão acabou, entre de novo com o Discord', true);
@@ -176,9 +178,34 @@ async function pulso() {
   pintar();
 }
 
+// Tela de banido: decidida pelo site (PC, conta ou serial banidos). Cobre o launcher inteiro e para tudo:
+// vigia, pulso e botao de jogar ficam sem efeito ate o launcher ser fechado.
+function dataBan(ms) {
+  if (!ms) return '';
+  const d = new Date(ms), z = n => String(n).padStart(2, '0');
+  return `${z(d.getDate())}/${z(d.getMonth() + 1)}/${d.getFullYear()} às ${z(d.getHours())}:${z(d.getMinutes())}`;
+}
+function mostrarBanido(b) {
+  if (!b) return false;
+  estado.banido = b;
+  estado.entrando = null; estado.logado = false; estado.abrindo = false;
+  el('ban-motivo').textContent = b.motivo || 'Trapaça detectada';
+  el('ban-id').textContent = b.id ? '#' + b.id : '-';
+  el('ban-tipo').textContent = b.tipo || 'Conta e computador';
+  el('ban-desde').textContent = dataBan(b.desde) || '-';
+  el('ban-ate').textContent = b.ate ? dataBan(b.ate) : 'Permanente';
+  el('ban-sub').textContent = /computador/i.test(b.tipo || '') ? 'Esta conta e este computador não podem mais jogar o River Battle' : 'Esta conta não pode mais jogar o River Battle';
+  el('ban-recorrer').onclick = () => chamar('abrir_link', { url: b.recurso || 'https://jogueriver.pro/#banido' }).catch(() => {});
+  el('ban-fechar').onclick = () => chamar('fechar').catch(() => {});
+  el('banido').hidden = false;
+  chamar('presenca', { detalhes: 'River Battle', situacao: 'No launcher' }).catch(() => {});
+  return true;
+}
+
 async function entrar() {
   try {
     const r = await chamar('entrar');
+    if (mostrarBanido(r.banido)) return;
     const cod = document.createElement('b');
     cod.textContent = r.codigo;
     aviso(['Confirme no navegador que abriu. O código desta vez é ', cod]);
@@ -200,6 +227,7 @@ async function conferir() {
   }
   try {
     const r = await chamar('conferir_entrada', { segredo: t.segredo });
+    if (mostrarBanido(r.banido)) return;
     if (r.ok) {
       estado.entrando = null; estado.logado = true; estado.conta = r.conta || null;
       aviso('');
@@ -244,17 +272,19 @@ async function anticheatVarrer() {
   novos.forEach(a => estado.acVistos.add(a.texto));
   const fortes = achados.filter(a => a.forte);
   for (const [i, a] of novos.slice(0, 4).entries()) {
-    await chamar('log_evento', {
+    const resp = await chamar('log_evento', {
       tipo: a.forte ? 'anticheat_pegou' : 'anticheat_suspeita',
       detalhe: a.texto,
       print: i === 0,
       deteccao: { categoria: a.categoria, severidade: a.severidade, confianca: a.confianca, modulo: a.modulo, bloqueou: !!a.forte },
-    }).catch(() => {});
+    }).catch(() => null);
+    if (resp && mostrarBanido(resp.banido)) return { forte: a.texto, banido: true };
   }
   return { forte: fortes.length ? fortes[0].texto : '' };
 }
 
 async function jogar() {
+  if (estado.banido) return;
   estado.abrindo = true; pintar();
   try {
     await pulso();
@@ -435,7 +465,11 @@ el('inst-ok').onclick = async () => {
     await new Promise(r => { const t = setTimeout(r, 5000); el('offline-tentar').onclick = () => { clearTimeout(t); r(); }; });
     await buscarSite();
   }
+  // PC banido ve a tela de banido antes de qualquer login
+  const sit = await chamar('situacao_pc').catch(() => null);
+  if (sit && mostrarBanido(sit.banido)) return;
   await pulso();
+  if (estado.banido) return;
   logar('launcher_aberto');
   // O proprio launcher confere se o .exe e o publicado; alterado nao abre o jogo
   chamar('launcher_conferir').then(motivo => {
