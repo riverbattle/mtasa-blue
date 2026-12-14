@@ -1,6 +1,6 @@
 [package]
 name = "river-launcher"
-version = "0.8.4"
+version = "0.8.5"
 description = "Launcher do River Battle"
 edition = "2021"
 

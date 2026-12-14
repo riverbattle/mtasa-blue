@@ -657,6 +657,50 @@ async fn sair_conta(estado: &Estado) -> Result<(), String> {
 }
 
 // Nome do PC e usuario do Windows, pra os logs dizerem de qual maquina veio cada evento.
+// Ficha do PC para os logs (sem dado sensivel): Windows, processador, placa de video, memoria e tela.
+// Coletada uma vez so por execucao do launcher.
+fn sistema_pc() -> Value {
+    static FICHA: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    FICHA
+        .get_or_init(|| {
+            let mut s = sysinfo::System::new();
+            s.refresh_cpu();
+            s.refresh_memory();
+            let cpu = s.cpus().first().map(|c| c.brand().trim().to_string()).unwrap_or_default();
+            let ram = (s.total_memory() as f64 / 1024.0 / 1024.0 / 1024.0).round() as u64;
+            let windows = sysinfo::System::long_os_version().unwrap_or_default();
+            let (gpu, tela) = gpu_e_tela();
+            json!({ "windows": windows, "cpu": cpu, "nucleos": s.cpus().len(), "ram": ram, "gpu": gpu, "tela": tela })
+        })
+        .clone()
+}
+
+#[cfg(windows)]
+fn gpu_e_tela() -> (String, String) {
+    use std::os::windows::process::CommandExt;
+    let saida = std::process::Command::new("reg")
+        .args(["query", r"HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}", "/s", "/v", "DriverDesc"])
+        .creation_flags(0x08000000)
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+    let mut gpus: Vec<String> = saida
+        .lines()
+        .filter_map(|l| l.split("REG_SZ").nth(1).map(|v| v.trim().to_string()))
+        .filter(|v| !v.is_empty() && !v.to_lowercase().contains("basic") && !v.to_lowercase().contains("virtual"))
+        .collect();
+    gpus.dedup();
+    let tela = unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+        format!("{}x{}", GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN))
+    };
+    (gpus.join(" + "), tela)
+}
+#[cfg(not(windows))]
+fn gpu_e_tela() -> (String, String) {
+    (String::new(), String::new())
+}
+
 fn identidade_pc() -> String {
     let pc = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "?".into());
     let usuario = std::env::var("USERNAME").unwrap_or_else(|_| "?".into());
@@ -687,6 +731,7 @@ async fn log_evento(estado: &Estado, tipo: String, detalhe: Option<String>, prin
         "pc": identidade_pc(),
         "versao": VERSAO,
         "cliente": estado.cliente_instalado(),
+        "sistema": tokio::task::spawn_blocking(sistema_pc).await.unwrap_or(Value::Null),
         "deteccao": deteccao.map(|d| json!({ "categoria": d.categoria, "severidade": d.severidade, "confianca": d.confianca, "modulo": d.modulo, "bloqueou": d.bloqueou })),
         "print": foto,
     });
@@ -735,6 +780,8 @@ async fn anticheat_varrer(estado: &Estado) -> Result<Vec<anticheat::Achado>, Str
     let base = estado.ler().integridade.filter(|b| !b.is_empty());
     let mut memoria = std::mem::take(&mut *estado.memoria.lock().unwrap());
     let (achados, nova_base, memoria) = tokio::task::spawn_blocking(move || {
+        // Varredura em segundo plano de verdade: prioridade baixa de CPU e de disco, para nao travar o jogo
+        let _leve = PrioridadeBaixa::agora();
         let mut achados = anticheat::varrer(&extras, &pasta, &mut memoria);
         match base {
             Some(b) => {
@@ -752,6 +799,28 @@ async fn anticheat_varrer(estado: &Estado) -> Result<Vec<anticheat::Achado>, Str
         estado.gravar(|d| d.integridade = Some(b));
     }
     Ok(achados)
+}
+
+/// Poe a thread atual em modo de fundo (CPU e disco com prioridade baixa) enquanto existir
+struct PrioridadeBaixa;
+impl PrioridadeBaixa {
+    fn agora() -> Self {
+        #[cfg(windows)]
+        unsafe {
+            use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
+            SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN as i32);
+        }
+        PrioridadeBaixa
+    }
+}
+impl Drop for PrioridadeBaixa {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        unsafe {
+            use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_END};
+            SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END as i32);
+        }
+    }
 }
 
 // Achado forte do anticheat: fecha o jogo na hora.

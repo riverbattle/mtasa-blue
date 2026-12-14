@@ -49,6 +49,7 @@ enum Aba {
     Jogo,
     Audio,
     Launcher,
+    Admin,
 }
 
 #[derive(Clone)]
@@ -309,8 +310,13 @@ async fn logar(tipo: &str, detalhe: Option<String>) {
 fn mostrar_banido(b: Option<&Value>) -> bool {
     let Some(b) = b.filter(|b| b.is_object()) else { return false };
     let b = b.clone();
+    // banido com o jogo aberto: o jogo fecha na hora
+    if com(|t| t.jogando || t.abrindo) {
+        anticheat_derrubar();
+    }
     com(|t| {
         t.banido = Some(b);
+        t.jogando = false;
         t.entrando = None;
         t.logado = false;
         t.abrindo = false;
@@ -605,6 +611,8 @@ async fn vigia() {
             continue;
         }
         if !com(|t| std::mem::replace(&mut t.ac_logado, true)) {
+            // a primeira varredura espera o jogo terminar de abrir (abrir o jogo e a hora mais pesada)
+            com(|t| t.ultima_varredura = Some(Instant::now()));
             logar("anticheat_ativo", None).await;
         }
         if !jogo_esta_aberto() {
@@ -612,7 +620,7 @@ async fn vigia() {
             continue;
         }
         let vez = com(|t| {
-            let ok = !t.ac_varrendo && t.ultima_varredura.map(|u| u.elapsed() >= Duration::from_secs(8)).unwrap_or(true);
+            let ok = !t.ac_varrendo && t.ultima_varredura.map(|u| u.elapsed() >= Duration::from_secs(20)).unwrap_or(true);
             if ok {
                 t.ac_varrendo = true;
                 t.ultima_varredura = Some(Instant::now());
@@ -656,8 +664,11 @@ async fn inicio() {
         return;
     }
     buscar_site().await;
-    com(|t| t.carregado = Some(Instant::now()));
-    // So segue com internet: tenta de 5 em 5 s (o botao do aviso tenta na hora)
+    // So segue com internet: tenta de 5 em 5 s (o botao do aviso tenta na hora). Sem internet a tela de
+    // carregamento sai para mostrar o aviso
+    if com(|t| t.sem_site) {
+        com(|t| t.carregado = Some(Instant::now()));
+    }
     while com(|t| t.sem_site) {
         tokio::time::sleep(Duration::from_secs(5)).await;
         buscar_site().await;
@@ -665,10 +676,20 @@ async fn inicio() {
     // PC banido ve a tela de banido antes de qualquer login
     if let Ok(v) = situacao_pc(est()).await {
         if mostrar_banido(v.get("banido")) {
+            com(|t| { t.carregado.get_or_insert(Instant::now()); });
             return;
         }
     }
     pulso_tela().await;
+    // A tela "Carregando launcher" so sai com a conta pronta: nome, ID e a foto do Discord (espera a foto ate 4 s)
+    for _ in 0..40 {
+        let pronta = com(|t| t.conta.is_none() || t.avatar_rgba.as_ref().map(|a| !a.1.is_empty()).unwrap_or(true));
+        if pronta {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    com(|t| { t.carregado.get_or_insert(Instant::now()); });
     if com(|t| t.banido.is_some()) {
         return;
     }
@@ -682,8 +703,11 @@ async fn inicio() {
         }
     });
     tarefa(async {
+        // Conferencia com o site (inclui banimento): a cada 10 s com o jogo aberto, 30 s fora dele.
+        // Banido no painel = o launcher mostra a tela de banido e fecha o jogo sozinho
         loop {
-            tokio::time::sleep(Duration::from_secs(30)).await;
+            let espera = if com(|t| t.jogando || t.abrindo) { 10 } else { 30 };
+            tokio::time::sleep(Duration::from_secs(espera)).await;
             pulso_tela().await;
         }
     });
@@ -1035,13 +1059,13 @@ impl App {
         }
         x -= 52.0;
         if icone(ui, Rect::from_min_size(pos2(x, 0.0), vec2(52.0, alto)), "config", false, |p, r, c| {
-            p.circle_stroke(r.center(), 3.2, Stroke::new(2.0, c));
-            for i in 0..8 {
-                let a = i as f32 * std::f32::consts::TAU / 8.0;
-                let d = vec2(a.cos(), a.sin());
-                p.line_segment([r.center() + d * 5.5, r.center() + d * 8.0], Stroke::new(2.4, c));
+            // configuracoes: tres trilhos com os marcadores em alturas diferentes
+            for (i, f) in [0.72f32, 0.3, 0.58].iter().enumerate() {
+                let y = r.top() + 2.5 + i as f32 * 6.0;
+                p.line_segment([pos2(r.left() + 1.0, y), pos2(r.right() - 1.0, y)], Stroke::new(1.6, c));
+                let mx = r.left() + 1.0 + f * (r.width() - 2.0);
+                p.rect_filled(Rect::from_center_size(pos2(mx, y), vec2(4.0, 5.5)), CornerRadius::ZERO, c);
             }
-            p.circle_stroke(r.center(), 6.0, Stroke::new(1.6, c));
         }) {
             com(|t| {
                 t.painel = true;
@@ -1056,14 +1080,20 @@ impl App {
             let ligada = t.manutencao;
             if icone(ui, Rect::from_min_size(pos2(x, 0.0), vec2(52.0, alto)), "manut", false, |p, r, c| {
                 let c = if ligada { Color32::from_rgb(255, 77, 109) } else { c };
-                // chave de boca: cabo na diagonal e a boca aberta em cima
-                p.line_segment([r.left_bottom() + vec2(2.5, -2.5), r.center() + vec2(2.0, -2.0)], Stroke::new(3.0, c));
-                let centro = r.right_top() + vec2(-5.0, 5.0);
-                let pontos: Vec<Pos2> = (0..=10).map(|i| {
-                    let a = 1.2 + i as f32 * 0.42;
-                    centro + vec2(a.cos(), a.sin()) * 4.6
+                // cadeado: fechado e vermelho com a manutencao ligada, aberto com ela desligada
+                let corpo = Rect::from_min_max(pos2(r.left() + 2.0, r.top() + 7.5), pos2(r.right() - 2.0, r.bottom() - 0.5));
+                p.rect_stroke(corpo, CornerRadius::ZERO, Stroke::new(1.8, c), egui::StrokeKind::Inside);
+                p.rect_filled(Rect::from_center_size(corpo.center(), vec2(2.0, 3.5)), CornerRadius::ZERO, c);
+                let (cx, raio) = (r.center().x, 4.0);
+                let topo = r.top() + 4.5;
+                let pontos: Vec<Pos2> = (0..=12).map(|i| {
+                    let a = std::f32::consts::PI + i as f32 * std::f32::consts::PI / 12.0;
+                    pos2(cx + a.cos() * raio, topo + a.sin() * raio + raio * 0.0)
                 }).collect();
-                p.add(egui::Shape::line(pontos, Stroke::new(2.4, c)));
+                p.add(egui::Shape::line(pontos, Stroke::new(1.8, c)));
+                let alcance = if ligada { corpo.top() } else { topo + 1.0 };
+                p.line_segment([pos2(cx - raio, topo), pos2(cx - raio, corpo.top())], Stroke::new(1.8, c));
+                p.line_segment([pos2(cx + raio, topo), pos2(cx + raio, alcance)], Stroke::new(1.8, c));
             }) {
                 if ligada {
                     tarefa(alternar_manutencao(false));
@@ -1215,8 +1245,10 @@ impl App {
     fn painel_config(&mut self, ui: &mut egui::Ui, t: &Tela, area: Rect) {
         self.fundo_painel(ui, area, preto(0.86));
         let aba = t.aba.clone().unwrap_or(Aba::Jogo);
+        let aba = if aba == Aba::Admin && !t.admin { Aba::Launcher } else { aba };
         let alto = match aba {
-            Aba::Launcher => 64.0 + 46.0 + 5.0 * 68.0,
+            Aba::Launcher => 64.0 + 46.0 + 4.0 * 68.0,
+            Aba::Admin => 64.0 + 46.0 + 3.0 * 68.0,
             Aba::Jogo => 64.0 + 46.0 + 4.0 * 68.0 + 74.0,
             Aba::Audio => 64.0 + 46.0 + 5.0 * 68.0 + 74.0,
         };
@@ -1235,7 +1267,12 @@ impl App {
         p.line_segment([pos2(caixa.left(), y), pos2(caixa.right(), y)], Stroke::new(1.0, linha()));
         // abas
         let mut x = caixa.left();
-        for (nome, a) in [("JOGO", Aba::Jogo), ("ÁUDIO", Aba::Audio), ("LAUNCHER", Aba::Launcher)] {
+        // a aba ADMIN so aparece para a administracao (gerenciar o servidor pelo launcher)
+        let mut abas = vec![("JOGO", Aba::Jogo), ("ÁUDIO", Aba::Audio), ("LAUNCHER", Aba::Launcher)];
+        if t.admin {
+            abas.push(("ADMIN", Aba::Admin));
+        }
+        for (nome, a) in abas {
             let w = medir(&p, nome, clash_m(13.0), 1.0).x + 48.0;
             let r = Rect::from_min_size(pos2(x, y), vec2(w, 46.0));
             let resp = ui.interact(r, egui::Id::new(("aba", nome)), Sense::click());
@@ -1343,6 +1380,42 @@ impl App {
                     let _ = abrir_pasta(est());
                 }
                 linha_info(ui, &mut y, "GTA San Andreas", t.gta.as_deref().unwrap_or("Não achei, o jogo pergunta a pasta na primeira vez"), None);
+                let conta = t.conta.as_ref().map(|c| format!("{} (ID {})", c.nome, c.id)).unwrap_or_else(|| "Nenhuma conta ligada".into());
+                if linha_info(ui, &mut y, "Conta", &conta, if t.logado { Some(("Sair", "cfg-sair")) } else { None }) {
+                    tarefa(async {
+                        let _ = sair_conta(est()).await;
+                        com(|t| {
+                            t.logado = false;
+                            t.conta = None;
+                            t.alerta = false;
+                            t.painel = false;
+                            t.aviso = None;
+                        });
+                    });
+                }
+                let versao = format!("Launcher {}{}", t.versao, t.cliente.as_ref().map(|c| format!(" · Jogo {c}")).unwrap_or_default());
+                rotulo(&p, y + 22.0, "Versão");
+                texto(&p, pos2(caixa.left() + 24.0, y + 44.0), Align2::LEFT_CENTER, &versao, corpo(14.0), Color32::from_rgb(230, 224, 231), 0.0);
+            }
+            Aba::Admin => {
+                // modo manutencao: so a administracao entra no servidor
+                rotulo(&p, y + 22.0, "Modo manutenção");
+                let estado = if t.manutencao { "Ligado. Só a administração entra" } else { "Desligado. O servidor está aberto para todos" };
+                texto(&p, pos2(caixa.left() + 24.0, y + 44.0), Align2::LEFT_CENTER, estado, corpo(14.0), if t.manutencao { ERRO } else { Color32::from_rgb(230, 224, 231) }, 0.0);
+                let txt = if t.manutencao { "Desligar" } else { "Ligar" };
+                let w = medir(&p, &txt.to_uppercase(), clash_m(12.5), 0.75).x + 36.0;
+                if botao(ui, Rect::from_min_size(pos2(caixa.right() - 24.0 - w, y + 15.0), vec2(w, 38.0)), "adm-manut", txt, Estilo::Contorno, 12.5, true) {
+                    if t.manutencao {
+                        tarefa(alternar_manutencao(false));
+                    } else {
+                        com(|t| {
+                            t.painel = false;
+                            t.pergunta = Some(Pergunta::Manutencao);
+                        });
+                    }
+                }
+                y += 68.0;
+                p.line_segment([pos2(caixa.left(), y), pos2(caixa.right(), y)], Stroke::new(1.0, linha()));
                 // servidor de teste
                 rotulo(&p, y + 22.0, "Servidor de teste (vazio = oficial)");
                 caixa_texto(ui, Rect::from_min_size(pos2(caixa.left() + 24.0, y + 32.0), vec2(500.0, 30.0)), &mut self.endereco_local, "127.0.0.1:22003", false, BG2, false);
@@ -1361,22 +1434,8 @@ impl App {
                 }
                 y += 68.0;
                 p.line_segment([pos2(caixa.left(), y), pos2(caixa.right(), y)], Stroke::new(1.0, linha()));
-                let conta = t.conta.as_ref().map(|c| format!("{} (ID {})", c.nome, c.id)).unwrap_or_else(|| "Nenhuma conta ligada".into());
-                if linha_info(ui, &mut y, "Conta", &conta, if t.logado { Some(("Sair", "cfg-sair")) } else { None }) {
-                    tarefa(async {
-                        let _ = sair_conta(est()).await;
-                        com(|t| {
-                            t.logado = false;
-                            t.conta = None;
-                            t.alerta = false;
-                            t.painel = false;
-                            t.aviso = None;
-                        });
-                    });
-                }
-                let versao = format!("Launcher {}{}", t.versao, t.cliente.as_ref().map(|c| format!(" · Jogo {c}")).unwrap_or_default());
-                rotulo(&p, y + 22.0, "Versão");
-                texto(&p, pos2(caixa.left() + 24.0, y + 44.0), Align2::LEFT_CENTER, &versao, corpo(14.0), Color32::from_rgb(230, 224, 231), 0.0);
+                rotulo(&p, y + 22.0, "Painel completo");
+                texto(&p, pos2(caixa.left() + 24.0, y + 44.0), Align2::LEFT_CENTER, "Banimentos, detecções e regras ficam no painel do site", corpo(14.0), Color32::from_rgb(230, 224, 231), 0.0);
             }
         }
         if cj.nick != antes.nick || cj.tela != antes.tela || cj.fps != antes.fps || cj.fov != antes.fov || cj.volumes != antes.volumes {
@@ -1746,6 +1805,7 @@ pub fn rodar(estado: Estado) {
             match previa.as_str() {
                 "config" => { t.painel = true; t.aba = Some(Aba::Jogo); t.cj = Some(ConfigJogo { nick: "Barros".into(), tela: 1, fps: "144".into(), fov: 85.0, volumes: [80.0, 100.0, 60.0, 0.0, 100.0] }); t.cj_msg = ("As mudanças valem na próxima vez que o jogo abrir".into(), 0); }
                 "launcher" => { t.painel = true; t.aba = Some(Aba::Launcher); }
+                "admin" => { t.painel = true; t.aba = Some(Aba::Admin); t.manutencao = true; }
                 "audio" => { t.painel = true; t.aba = Some(Aba::Audio); t.cj = Some(ConfigJogo { nick: "Barros".into(), tela: 1, fps: "144".into(), fov: 85.0, volumes: [80.0, 100.0, 60.0, 0.0, 100.0] }); t.cj_msg = ("Salvo".into(), 1); }
                 "banido" => t.banido = Some(json!({ "id": 37, "tipo": "Conta e computador", "motivo": "AntiCheat: Programa de trapaça aberto: cheatengine-x86_64.exe", "desde": 1797257821000i64, "ate": null })),
                 "instalar" => t.instalar = true,
