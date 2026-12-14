@@ -1487,7 +1487,7 @@ void CCore::DoPostFramePulse()
         static long long llUltimaConferenciaLauncher = 0;
         static int       iLauncherSumido = 0;
         const long long  llAgora = GetTickCount64_();
-        if (llAgora > llUltimaConferenciaLauncher + 2000)
+        if (llAgora > llUltimaConferenciaLauncher + 1000)
         {
             llUltimaConferenciaLauncher = llAgora;
             bool   bVivo = true;
@@ -1505,7 +1505,7 @@ void CCore::DoPostFramePulse()
             if (bVivo)
                 iLauncherSumido = 0;
             else if (++iLauncherSumido >= 2)
-                RiverSair("O launcher foi fechado");
+                RiverLauncherFechado();
         }
     }
 
@@ -1817,7 +1817,24 @@ DWORD CCore::RiverPidLauncher()
     strToken.Split("\n", linhas);
     if (linhas.size() >= 3)
         dwPid = static_cast<DWORD>(atoi(linhas[2].Replace("\r", "").TrimEnd(" ").c_str()));
+    if (linhas.size() >= 4)
+        m_strRiverExeLauncher = linhas[3].Replace("\r", "").TrimEnd(" ");
     return dwPid;
+}
+
+// Fechar o launcher = cair do servidor. O jogo grava o motivo, reabre o launcher (que ja abre
+// mostrando o aviso) e fecha. ShellExecute pede elevacao se precisar (o launcher roda como admin).
+void CCore::RiverLauncherFechado()
+{
+    FileSave(PathJoin(GetMTASABaseDir(), "river-erro.txt"), "O launcher foi fechado");
+    FileAppend(CalcMTASAPath(PathJoin("MTA", "logs", "river.log")), SString("[%s] saiu: O launcher foi fechado\n", *GetLocalTimeString(true)));
+    if (!m_strRiverExeLauncher.empty() && FileExists(m_strRiverExeLauncher))
+    {
+        const WString wstrExe = FromUTF8(m_strRiverExeLauncher);
+        const WString wstrPasta = FromUTF8(ExtractPath(m_strRiverExeLauncher));
+        ShellExecuteW(nullptr, L"open", wstrExe.c_str(), nullptr, wstrPasta.c_str(), SW_SHOWNORMAL);
+    }
+    Quit();
 }
 
 void CCore::RiverSair(const SString& strMotivo)

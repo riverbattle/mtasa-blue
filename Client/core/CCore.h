@@ -242,6 +242,8 @@ public:
     // (MTA/logs/river.log) e fecha o jogo.
     void  RiverSair(const SString& strMotivo);
     DWORD RiverPidLauncher();
+    void  RiverLauncherFechado();
+    SString m_strRiverExeLauncher;  // caminho do launcher (linha 4 do river.token), pra reabrir ele
     void    GetConnectParametersFromURI(const char* szURI, std::string& strHost, unsigned short& usPort, std::string& strNick, std::string& strPassword);
     std::map<std::string, std::string>& GetCommandLineOptions() { return m_CommandLineOptions; }
     const char*                         GetCommandLineOption(const char* szOption);

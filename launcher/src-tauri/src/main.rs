@@ -740,6 +740,7 @@ fn anticheat_varrer(estado: tauri::State<'_, Estado>) -> Vec<String> {
 // Mata o jogo a forca (pelos dois nomes possiveis do executavel). Usado quando o launcher fecha:
 // fechar o launcher = cair do servidor.
 #[cfg(windows)]
+#[allow(dead_code)]
 fn matar_jogo() {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -748,6 +749,7 @@ fn matar_jogo() {
     }
 }
 #[cfg(not(windows))]
+#[allow(dead_code)]
 fn matar_jogo() {}
 
 // Cria e segura o mutex do launcher enquanto o processo viver. O jogo confere este mutex: se o
@@ -802,8 +804,10 @@ fn jogar(estado: tauri::State<'_, Estado>, endereco: Option<String>, senha: Opti
     let senha = senha.unwrap_or_default();
     let senha = senha.trim();
     // Linha 1: marca de tempo. Linha 2: senha do servidor (pode ficar vazia). Linha 3: numero do
-    // processo do launcher, que o jogo confere pra se fechar se o launcher for fechado.
-    let conteudo = format!("{marca:x}\n{senha}\n{}", std::process::id());
+    // processo do launcher, que o jogo confere pra se fechar se o launcher for fechado. Linha 4:
+    // caminho do launcher, pra o jogo reabrir ele mostrando o motivo.
+    let exe_launcher = std::env::current_exe().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+    let conteudo = format!("{marca:x}\n{senha}\n{}\n{exe_launcher}", std::process::id());
     std::fs::write(pasta.join(ARQUIVO_TOKEN), conteudo).map_err(|_| "Não consegui preparar o jogo para abrir".to_string())?;
     // Registro do Windows e serviço do anticheat: uma vez só, com um único pedido de permissão
     if !sistema_pronto(&pasta) {
@@ -1062,10 +1066,8 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("erro ao abrir o River Launcher")
-        .run(|_app, evento| {
-            // Fechar o launcher = cair do servidor: ao sair, fecha o jogo junto.
-            if let tauri::RunEvent::Exit = evento {
-                matar_jogo();
-            }
+        .run(|_app, _evento| {
+            // Fechar o launcher = cair do servidor: quem cuida e o jogo. Ele percebe em ~2s que o
+            // launcher sumiu (ate se for morto a forca), grava o motivo, reabre o launcher e fecha.
         });
 }
