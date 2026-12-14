@@ -189,6 +189,18 @@ def mostrar(rel, modo):
 # ---------------------------------------------------------------- site (chaves)
 
 def ler_segredo_admin(arq):
+    # Sem --segredos: usa o segredo guardado nesta VPS; na primeira vez pede para colar (nao aparece na tela)
+    if not arq:
+        arq = os.path.join(PASTA_CHAVES, "segredo-site.json")
+        if not os.path.isfile(arq):
+            import getpass
+            s = getpass.getpass("Cole o valor de \"admin\" do segredos-river.json do site e aperte Enter: ").strip().strip('"')
+            if not re.fullmatch(r"[0-9a-f]{64}", s):
+                sys.exit("Esse valor nao parece o segredo admin (64 letras e numeros).")
+            os.makedirs(PASTA_CHAVES, mode=0o700, exist_ok=True)
+            fd = os.open(arq, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            os.write(fd, json.dumps({"admin": s}).encode())
+            os.close(fd)
     try:
         with open(arq) as f:
             s = json.load(f).get("admin", "")
@@ -285,8 +297,8 @@ def cmd_proteger(a):
     print("\nScripts de cliente que serao protegidos agora:", len(pendentes))
     if not a.aplicar:
         return
-    if not a.site or not a.segredos:
-        sys.exit("Para aplicar, informe --site e --segredos")
+    if not a.site:
+        sys.exit("Para aplicar, informe --site https://jogueriver.pro")
     segredo = ler_segredo_admin(a.segredos)
     antigas = chaves_do_site(a.site, segredo) if a.rotacionar else {}
     fazer_backup(base)
@@ -345,7 +357,7 @@ def cmd_verificar(a):
         print("Assinatura do manifesto: OK")
     except InvalidSignature:
         sys.exit("ASSINATURA INVALIDA: o manifesto foi alterado")
-    chaves = chaves_do_site(a.site, ler_segredo_admin(a.segredos)) if a.site and a.segredos else None
+    chaves = chaves_do_site(a.site, ler_segredo_admin(a.segredos)) if a.site else None
     ok = alterados = faltando = falhas = 0
     for e in m["manifesto"]["arquivos"]:
         caminho = os.path.join(base, e["arquivo"])
